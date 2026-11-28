@@ -32,6 +32,28 @@ open --env SWEEP_APPEARANCE=light build/Sweep.app
 
 The script adds the Swift Testing framework path that Command Line Tools leave out.
 
+## Malware checks
+
+Install YARA once:
+
+```bash
+brew install yara
+```
+
+Sweep has no signatures of its own. It scans with Apple's XProtect rules, the ones macOS already ships. **Scan for Malware** checks the usual drop and persistence locations. The **real-time file check** watches Downloads, Desktop, both Applications folders, the LaunchAgents and LaunchDaemons folders and `/Users/Shared`, and checks each new file within a few seconds. It cannot stop a file from opening; macOS's own XProtect does that at launch.
+
+To test detection without real malware:
+
+```bash
+open --env SWEEP_TEST_RULES=/path/to/test-rule.yar build/Sweep.app
+```
+
+## Menu bar
+
+Sweep adds a drive icon to the menu bar. Its panel shows malware protection status, free disk space (with a junk scan), memory pressure (with **Free Up**, which runs `purge` and asks for your password), battery and CPU load. Each warning in the health line comes from a fixed threshold: under 10% disk free, memory pressure of 80% or more, battery at 20% or less on battery power, a detection, or the real-time check being off. There is no CPU temperature: macOS has no public API for it. It never removes anything by itself. Closing the main window keeps Sweep running in the menu bar; **Quit Sweep** in the panel exits it.
+
+**Open Sweep at Login** in the panel registers Sweep as a login item. macOS may ask you to approve it in System Settings > General > Login Items.
+
 ## Permissions
 
 - **Full Disk Access** (System Settings > Privacy & Security) lets Sweep read the Trash, Mail downloads and other protected folders. Without it, those groups show as unreadable and a banner links to the setting.

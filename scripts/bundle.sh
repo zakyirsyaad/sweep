@@ -29,6 +29,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>NSDocumentsFolderUsageDescription</key><string>Sweep looks for large and duplicate files in Documents.</string>
   <key>NSDownloadsFolderUsageDescription</key><string>Sweep looks for duplicate files in Downloads.</string>
   <key>NSAppleEventsUsageDescription</key><string>Sweep asks for your administrator password to run maintenance tasks.</string>
+  <key>NSAppDataUsageDescription</key><string>Sweep measures other apps' caches and downloads (such as Mail Downloads) to find junk and app leftovers. Nothing is removed without your review.</string>
 </dict>
 </plist>
 PLIST

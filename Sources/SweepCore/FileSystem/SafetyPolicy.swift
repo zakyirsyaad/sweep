@@ -24,6 +24,8 @@ public struct SafetyPolicy: Sendable {
     let homeRoot: String
     let trashRoot: String
     let applicationRoots: [String]
+    /// Folders outside home whose contents (never the folder itself) may be removed.
+    let extraRoots: [String]
     let protectedExact: Set<String>
     let forbiddenSubtrees: [String]
 
@@ -47,21 +49,24 @@ public struct SafetyPolicy: Sendable {
     /// Package types that hold a whole personal library; never removed whole or in part.
     static let forbiddenPackageExtensions = [".photoslibrary"]
 
-    public init(home: URL, applicationFolders: [URL]) {
+    public init(home: URL, applicationFolders: [URL], extraRoots: [URL] = []) {
         let resolvedHome = Self.canonical(home)
         homeRoot = resolvedHome
         trashRoot = resolvedHome + "/.trash"
         applicationRoots = applicationFolders.map(Self.canonical)
+        self.extraRoots = extraRoots.map(Self.canonical)
         protectedExact = Set(Self.protectedUnderHome.map { Self.join(resolvedHome, $0.lowercased()) })
             .union(applicationRoots)
+            .union(self.extraRoots)
         forbiddenSubtrees = Self.forbiddenUnderHome.map { Self.join(resolvedHome, $0.lowercased()) }
     }
 
     public static func standard(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> SafetyPolicy {
+        // /Users/Shared is writable by every user, which makes it a common malware drop location.
         SafetyPolicy(home: home, applicationFolders: [
             URL(fileURLWithPath: "/Applications"),
             home.appendingPathComponent("Applications"),
-        ])
+        ], extraRoots: [URL(fileURLWithPath: "/Users/Shared")])
     }
 
     public func validate(_ url: URL) throws {
@@ -78,6 +83,7 @@ public struct SafetyPolicy: Sendable {
         }
         if isApplicationBundle(path) { return }
         if path.hasPrefix(homeRoot + "/") { return }
+        if extraRoots.contains(where: { path.hasPrefix($0 + "/") }) { return }
         throw SafetyViolation.outsideAllowedRoots(url.path)
     }
 

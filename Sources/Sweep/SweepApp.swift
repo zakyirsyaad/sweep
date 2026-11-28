@@ -16,8 +16,12 @@ struct SweepApp: App {
         }
     }
 
+    static let mainWindowID = "main"
+
     var body: some Scene {
-        WindowGroup("Sweep") {
+        // A single Window (not WindowGroup): reopening from the menu bar brings back
+        // the same window and its scan state instead of creating a second one.
+        Window("Sweep", id: Self.mainWindowID) {
             RootView(app: app)
                 .frame(minWidth: 880, minHeight: 560)
                 .onAppear { NSApplication.shared.activate() }
@@ -26,5 +30,11 @@ struct SweepApp: App {
         .commands {
             CommandGroup(replacing: .newItem) {}
         }
+
+        // The internal-drive glyph: the menu bar item is about the startup disk's free space.
+        MenuBarExtra("Sweep", systemImage: "internaldrive") {
+            MenuBarPanel(app: app)
+        }
+        .menuBarExtraStyle(.window)
     }
 }

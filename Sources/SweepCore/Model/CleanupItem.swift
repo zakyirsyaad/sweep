@@ -14,12 +14,15 @@ public struct CleanupItem: Identifiable, Hashable, Sendable {
     public let size: Int64
     public let lastAccess: Date?
     public let isSelectedByDefault: Bool
+    /// Why the item was flagged, when the group title alone does not say (a matched rule, a signature problem).
+    public let note: String?
 
-    public init(url: URL, size: Int64, lastAccess: Date? = nil, isSelectedByDefault: Bool = true) {
+    public init(url: URL, size: Int64, lastAccess: Date? = nil, isSelectedByDefault: Bool = true, note: String? = nil) {
         self.url = url
         self.size = size
         self.lastAccess = lastAccess
         self.isSelectedByDefault = isSelectedByDefault
+        self.note = note
     }
 
     public var name: String { url.lastPathComponent }
@@ -34,15 +37,18 @@ public struct CleanupGroup: Identifiable, Sendable {
     public let items: [CleanupItem]
     /// True when part of the location could not be read, usually for lack of Full Disk Access.
     public let accessDenied: Bool
+    /// Set when the check behind this group failed or was incomplete, so an empty list is not mistaken for "clean".
+    public let problem: String?
 
     public init(id: String, title: String, detail: String, disposal: Disposal,
-                items: [CleanupItem], accessDenied: Bool = false) {
+                items: [CleanupItem], accessDenied: Bool = false, problem: String? = nil) {
         self.id = id
         self.title = title
         self.detail = detail
         self.disposal = disposal
         self.items = items
         self.accessDenied = accessDenied
+        self.problem = problem
     }
 
     public var totalSize: Int64 { items.reduce(0) { $0 + $1.size } }

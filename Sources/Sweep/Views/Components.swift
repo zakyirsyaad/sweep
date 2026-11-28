@@ -168,7 +168,6 @@ struct AccessBanner: View {
         HStack(spacing: 10) {
             Image(systemName: "lock").accessibilityHidden(true)
             Text("Some folders could not be read. Give Sweep Full Disk Access to include them.")
-                .fixedSize(horizontal: false, vertical: true)
             Spacer()
             Button("Open Privacy Settings") { openURL(SystemLinks.fullDiskAccess) }
         }
@@ -196,6 +195,10 @@ struct ItemRow: View {
                     }
                 }
                 .font(.caption).foregroundStyle(.secondary)
+                if let note = item.note {
+                    Text(note).font(.caption).foregroundStyle(Theme.warningText)
+                        .lineLimit(2).truncationMode(.middle)
+                }
             }
             Spacer(minLength: 12)
             Text(ByteFormat.string(item.size)).font(Theme.rowSize).foregroundStyle(.secondary)

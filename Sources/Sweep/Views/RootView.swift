@@ -49,6 +49,8 @@ struct RootView: View {
                 onFinished: app.refreshDisk)
         case .uninstaller:
             UninstallerView(model: app.uninstaller)
+        case .malware:
+            ProtectionView(app: app)
         case .launchItems:
             LaunchItemsView(model: app.launchItems)
         case .maintenance:

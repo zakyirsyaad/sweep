@@ -171,12 +171,14 @@ private struct GroupSection: View {
                 }
                 Text(group.detail).font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                if group.accessDenied && group.items.isEmpty {
+                if let problem = group.problem {
+                    Text(problem).font(.caption).foregroundStyle(Theme.warningText).textSelection(.enabled)
+                } else if group.accessDenied && group.items.isEmpty {
                     Text("Could not be read without Full Disk Access.").font(.caption).foregroundStyle(Theme.warningText)
                 }
             }
             Spacer(minLength: 12)
-            if !(group.accessDenied && group.items.isEmpty) {
+            if !group.items.isEmpty || !(group.accessDenied || group.problem != nil) {
                 Text(ByteFormat.string(group.totalSize)).font(Theme.rowSize.weight(.medium))
             }
         }

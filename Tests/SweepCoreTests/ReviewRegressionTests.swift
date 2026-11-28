@@ -149,3 +149,21 @@ struct ReviewRegressionTests {
         #expect(set.files.allSatisfy { !$0.isSelectedByDefault })
     }
 }
+
+@Suite("Shared folder policy")
+struct SharedFolderPolicyTests {
+    @Test("files inside an extra root are allowed, the root itself is not")
+    func extraRoots() throws {
+        let home = try TempHome()
+        let shared = try home.folder("SharedOutsideHome")
+        let policy = SafetyPolicy(home: URL(fileURLWithPath: "/Users/nobody"), applicationFolders: [], extraRoots: [shared])
+
+        try policy.validate(shared.appendingPathComponent("dropped.pkg"))
+        #expect(throws: SafetyViolation.self) { try policy.validate(shared) }
+    }
+
+    @Test("the standard policy includes /Users/Shared")
+    func standardIncludesUsersShared() throws {
+        try SafetyPolicy.standard().validate(URL(fileURLWithPath: "/Users/Shared/dropped.pkg"))
+    }
+}

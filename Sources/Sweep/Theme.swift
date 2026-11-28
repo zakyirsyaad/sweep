@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import SweepCore
 
 /// Sweep uses system semantic colors for everything except one accent: the green
 /// that marks space the user gets back. It appears on the primary action and on
@@ -44,4 +45,15 @@ enum SystemLinks {
 
 enum Plural {
     static func items(_ count: Int) -> String { count == 1 ? "1 item" : "\(count) items" }
+}
+
+extension Plural {
+    static func threats(_ count: Int) -> String { count == 1 ? "1 threat" : "\(count) threats" }
+}
+
+extension ByteFormat {
+    /// RAM is counted in binary units, the way Activity Monitor and About This Mac show it.
+    static func memory(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .memory)
+    }
 }

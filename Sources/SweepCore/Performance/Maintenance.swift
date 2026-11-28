@@ -66,37 +66,3 @@ public enum MaintenanceRunner {
         return ("/usr/bin/osascript", ["-e", "do shell script \"\(escaped)\" with administrator privileges"])
     }
 }
-
-struct ProcessResult: Sendable {
-    let status: Int32
-    let stderr: String
-}
-
-enum ProcessRunner {
-    /// Runs a process and collects stderr. Stderr is drained while the process runs:
-    /// reading only after exit would deadlock once the child fills the pipe buffer.
-    static func run(executable: String, arguments: [String]) async throws -> ProcessResult {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = arguments
-        let errorPipe = Pipe()
-        process.standardError = errorPipe
-        process.standardOutput = FileHandle.nullDevice
-
-        let reader = errorPipe.fileHandleForReading
-        let stderrTask = Task.detached { reader.readDataToEndOfFile() }
-
-        let status: Int32 = try await withCheckedThrowingContinuation { continuation in
-            process.terminationHandler = { continuation.resume(returning: $0.terminationStatus) }
-            do {
-                try process.run()
-            } catch {
-                continuation.resume(throwing: error)
-            }
-        }
-        // The child has exited, so its end of the pipe is closed and the read finishes.
-        try? errorPipe.fileHandleForWriting.close()
-        let stderr = await stderrTask.value
-        return ProcessResult(status: status, stderr: String(decoding: stderr, as: UTF8.self))
-    }
-}

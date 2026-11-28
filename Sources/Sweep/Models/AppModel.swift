@@ -3,7 +3,7 @@ import Observation
 import SweepCore
 
 enum Module: String, CaseIterable, Identifiable, Hashable {
-    case smartCare, systemJunk, uninstaller, largeFiles, duplicates, launchItems, maintenance, spaceLens
+    case smartCare, systemJunk, uninstaller, largeFiles, duplicates, malware, launchItems, maintenance, spaceLens
 
     var id: String { rawValue }
 
@@ -14,6 +14,7 @@ enum Module: String, CaseIterable, Identifiable, Hashable {
         case .uninstaller: "Uninstaller"
         case .largeFiles: "Large Files"
         case .duplicates: "Duplicates"
+        case .malware: "Malware"
         case .launchItems: "Background Items"
         case .maintenance: "Maintenance"
         case .spaceLens: "Space Lens"
@@ -28,6 +29,7 @@ enum Module: String, CaseIterable, Identifiable, Hashable {
         case .uninstaller: "xmark.app"
         case .largeFiles: "doc.text.magnifyingglass"
         case .duplicates: "doc.on.doc"
+        case .malware: "shield.lefthalf.filled"
         case .launchItems: "power"
         case .maintenance: "wrench.and.screwdriver"
         case .spaceLens: "chart.bar.xaxis"
@@ -35,13 +37,14 @@ enum Module: String, CaseIterable, Identifiable, Hashable {
     }
 
     enum Section: String, CaseIterable {
-        case care = "Care", clean = "Clean", speed = "Speed", space = "Space"
+        case care = "Care", clean = "Clean", protect = "Protect", speed = "Speed", space = "Space"
     }
 
     var section: Section {
         switch self {
         case .smartCare: .care
         case .systemJunk, .uninstaller, .largeFiles, .duplicates: .clean
+        case .malware: .protect
         case .launchItems, .maintenance: .speed
         case .spaceLens: .space
         }
@@ -61,6 +64,12 @@ final class AppModel {
     let launchItems = LaunchItemsModel()
     let maintenance = MaintenanceModel()
     let spaceLens = SpaceLensModel()
+    let loginItem = LoginItemModel()
+    let malware = CleanupSession(initialMessage: "Loading XProtect rules") { progress in
+        await MalwareScanner.standard().scan(progress: progress)
+    }
+    let stats = SystemStatsModel()
+    let realtime = RealtimeMonitorModel()
 
     func refreshDisk() {
         disk = DiskStatus.current()
