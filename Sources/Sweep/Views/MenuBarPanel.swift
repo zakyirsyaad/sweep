@@ -8,20 +8,17 @@ struct MenuBarPanel: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismiss) private var dismiss
 
+    @State private var page: PanelPage?
+
     private let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HealthHeader(issues: HealthCheck.issues(app: app))
-            ProtectionCard(app: app) { show(.malware) }
-            LazyVGrid(columns: columns, spacing: 10) {
-                DiskCard(app: app) { show(.systemJunk) }
-                MemoryCard(app: app)
-                if let battery = app.stats.battery { BatteryCard(battery: battery) }
-                CPUCard(load: app.stats.cpuLoad)
+        Group {
+            if let page {
+                detail(page)
+            } else {
+                overview
             }
-            Divider()
-            footer
         }
         .padding(14)
         .frame(width: 380)
@@ -29,6 +26,31 @@ struct MenuBarPanel: View {
             app.refreshDisk()
             app.loginItem.refresh()
             await app.stats.sample()
+        }
+    }
+
+    private var overview: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HealthHeader(issues: HealthCheck.issues(app: app))
+            ProtectionCard(app: app) { show(.malware) }
+            LazyVGrid(columns: columns, spacing: 10) {
+                DiskCard(app: app, review: { show(.systemJunk) }, details: { page = .disk })
+                MemoryCard(app: app, details: { page = .memory })
+                if let battery = app.stats.battery { BatteryCard(battery: battery, details: { page = .battery }) }
+                CPUCard(load: app.stats.cpuLoad, details: { page = .cpu })
+            }
+            Divider()
+            footer
+        }
+    }
+
+    @ViewBuilder private func detail(_ page: PanelPage) -> some View {
+        let back = { self.page = nil }
+        switch page {
+        case .memory: MemoryDetail(app: app, back: back)
+        case .cpu: CPUDetail(app: app, back: back)
+        case .battery: BatteryDetail(app: app, back: back)
+        case .disk: DiskDetail(app: app, back: back, open: show)
         }
     }
 
@@ -116,9 +138,23 @@ private struct Card<Content: View>: View {
 private struct CardTitle: View {
     let title: String
     let symbol: String
+    var details: (() -> Void)?
 
     var body: some View {
-        Label(title, systemImage: symbol).font(.headline).labelStyle(.titleAndIcon)
+        HStack {
+            Label(title, systemImage: symbol).font(.headline).labelStyle(.titleAndIcon)
+            Spacer(minLength: 4)
+            if let details {
+                Button(action: details) {
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Show \(title) details")
+                .help("Show \(title) details")
+            }
+        }
     }
 }
 
@@ -129,7 +165,7 @@ private struct ProtectionCard: View {
     var body: some View {
         Card {
             HStack(alignment: .firstTextBaseline) {
-                CardTitle(title: "Malware Protection", symbol: "shield.lefthalf.filled")
+                CardTitle(title: "Malware Protection", symbol: "shield.lefthalf.filled", details: review)
                 Spacer()
                 Toggle("Real-time file check", isOn: Binding(get: { app.realtime.isEnabled }, set: { app.realtime.isEnabled = $0 }))
                     .toggleStyle(.switch).controlSize(.mini).labelsHidden()
@@ -167,10 +203,11 @@ private struct ProtectionCard: View {
 private struct DiskCard: View {
     @Bindable var app: AppModel
     let review: () -> Void
+    let details: () -> Void
 
     var body: some View {
         Card {
-            CardTitle(title: "Disk", symbol: "internaldrive")
+            CardTitle(title: "Disk", symbol: "internaldrive", details: details)
             if let disk = app.disk {
                 Text("\(ByteFormat.string(disk.available)) free").font(Theme.rowSize)
                     .foregroundStyle(Double(disk.available) < Double(disk.total) * HealthCheck.lowDiskFraction
@@ -206,12 +243,13 @@ private struct DiskCard: View {
 
 private struct MemoryCard: View {
     @Bindable var app: AppModel
+    let details: () -> Void
 
     private var purgeTask: MaintenanceTask? { MaintenanceTask.all.first { $0.id == "purge-memory" } }
 
     var body: some View {
         Card {
-            CardTitle(title: "Memory", symbol: "memorychip")
+            CardTitle(title: "Memory", symbol: "memorychip", details: details)
             if let memory = app.stats.memory {
                 Text("Pressure \(memory.pressurePercent)%").font(Theme.rowSize)
                     .foregroundStyle(memory.pressurePercent >= HealthCheck.highMemoryPressure
@@ -244,10 +282,11 @@ private struct MemoryCard: View {
 
 private struct BatteryCard: View {
     let battery: BatteryStatus
+    let details: () -> Void
 
     var body: some View {
         Card {
-            CardTitle(title: "Battery", symbol: battery.isCharging ? "battery.100percent.bolt" : "battery.75percent")
+            CardTitle(title: "Battery", symbol: battery.isCharging ? "battery.100percent.bolt" : "battery.75percent", details: details)
             Text("\(battery.percent)%").font(Theme.rowSize)
                 .foregroundStyle(!battery.isOnPower && battery.percent <= HealthCheck.lowBatteryPercent
                                  ? AnyShapeStyle(Theme.warningText) : AnyShapeStyle(.primary))
@@ -267,10 +306,11 @@ private struct BatteryCard: View {
 
 private struct CPUCard: View {
     let load: Double?
+    let details: () -> Void
 
     var body: some View {
         Card {
-            CardTitle(title: "CPU", symbol: "cpu")
+            CardTitle(title: "CPU", symbol: "cpu", details: details)
             Text(load.map { "Load \(Int(($0 * 100).rounded()))%" } ?? "Measuring").font(Theme.rowSize)
             // Temperature needs private SMC interfaces; Sweep shows only what public APIs report.
             Text("All cores, last 2 seconds").font(.caption).foregroundStyle(.secondary)

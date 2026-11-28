@@ -6,16 +6,31 @@ import IOKit.ps
 public struct MemoryStatus: Sendable {
     /// 0 to 100, as Activity Monitor's memory pressure: how hard macOS is working to find free memory.
     public let pressurePercent: Int
-    public let used: Int64
     public let total: Int64
+    /// The three parts of Activity Monitor's "Memory Used".
+    public let appMemory: Int64
+    public let wired: Int64
+    public let compressed: Int64
+    public let swapUsed: Int64
+    public let swapTotal: Int64
+
+    public var used: Int64 { appMemory + wired + compressed }
+    public var available: Int64 { total - used }
 
     public static func current() -> MemoryStatus? {
         var level: Int32 = 0
         var size = MemoryLayout<Int32>.size
         guard sysctlbyname("kern.memorystatus_level", &level, &size, nil, 0) == 0,
-              let used = usedBytes() else { return nil }
-        return MemoryStatus(pressurePercent: pressure(fromAvailableLevel: Int(level)),
-                            used: used, total: Int64(ProcessInfo.processInfo.physicalMemory))
+              let stats = vmStatistics() else { return nil }
+        let pageSize = Int64(sysconf(_SC_PAGESIZE))
+        let swap = swapUsage()
+        return MemoryStatus(
+            pressurePercent: pressure(fromAvailableLevel: Int(level)),
+            total: Int64(ProcessInfo.processInfo.physicalMemory),
+            appMemory: max(0, Int64(stats.internal_page_count) - Int64(stats.purgeable_count)) * pageSize,
+            wired: Int64(stats.wire_count) * pageSize,
+            compressed: Int64(stats.compressor_page_count) * pageSize,
+            swapUsed: swap.used, swapTotal: swap.total)
     }
 
     /// `kern.memorystatus_level` is the percentage of memory still available.
@@ -23,8 +38,7 @@ public struct MemoryStatus: Sendable {
         min(100, max(0, 100 - level))
     }
 
-    /// Activity Monitor's "Memory Used": app memory + wired + compressed.
-    static func usedBytes() -> Int64? {
+    static func vmStatistics() -> vm_statistics64? {
         var stats = vm_statistics64()
         var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64_data_t>.stride / MemoryLayout<integer_t>.stride)
         let result = withUnsafeMutablePointer(to: &stats) {
@@ -32,17 +46,35 @@ public struct MemoryStatus: Sendable {
                 host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &count)
             }
         }
-        guard result == KERN_SUCCESS else { return nil }
-        let pageSize = Int64(sysconf(_SC_PAGESIZE))
-        let appPages = Int64(stats.internal_page_count) - Int64(stats.purgeable_count)
-        let pages = appPages + Int64(stats.wire_count) + Int64(stats.compressor_page_count)
-        return pages * pageSize
+        return result == KERN_SUCCESS ? stats : nil
+    }
+
+    static func swapUsage() -> (used: Int64, total: Int64) {
+        var usage = xsw_usage()
+        var size = MemoryLayout<xsw_usage>.size
+        guard sysctlbyname("vm.swapusage", &usage, &size, nil, 0) == 0 else { return (0, 0) }
+        return (Int64(usage.xsu_used), Int64(usage.xsu_total))
     }
 }
 
 public struct CPUTicks: Sendable, Equatable {
     public let busy: UInt64
     public let total: UInt64
+    public let user: UInt64
+    public let system: UInt64
+
+    public init(busy: UInt64, total: UInt64, user: UInt64 = 0, system: UInt64 = 0) {
+        self.busy = busy
+        self.total = total
+        self.user = user
+        self.system = system
+    }
+}
+
+public struct CPUSplit: Sendable, Equatable {
+    public let user: Double
+    public let system: Double
+    public let idle: Double
 }
 
 /// CPU load needs two samples: the kernel reports cumulative ticks since boot.
@@ -57,15 +89,26 @@ public enum CPULoad {
             vm_deallocate(mach_task_self_, vm_address_t(bitPattern: info),
                           vm_size_t(Int(infoCount) * MemoryLayout<integer_t>.stride))
         }
-        var busy: UInt64 = 0, total: UInt64 = 0
+        var busy: UInt64 = 0, total: UInt64 = 0, user: UInt64 = 0, system: UInt64 = 0
         for cpu in 0..<Int(cpuCount) {
             let base = cpu * Int(CPU_STATE_MAX)
             func ticks(_ state: Int32) -> UInt64 { UInt64(UInt32(bitPattern: info[base + Int(state)])) }
             let used = ticks(CPU_STATE_USER) + ticks(CPU_STATE_SYSTEM) + ticks(CPU_STATE_NICE)
             busy += used
             total += used + ticks(CPU_STATE_IDLE)
+            user += ticks(CPU_STATE_USER) + ticks(CPU_STATE_NICE)
+            system += ticks(CPU_STATE_SYSTEM)
         }
-        return CPUTicks(busy: busy, total: total)
+        return CPUTicks(busy: busy, total: total, user: user, system: system)
+    }
+
+    /// User, system and idle shares of the time between two samples (Activity Monitor's CPU split).
+    public static func split(from old: CPUTicks, to new: CPUTicks) -> CPUSplit? {
+        guard new.total > old.total, new.user >= old.user, new.system >= old.system else { return nil }
+        let elapsed = Double(new.total - old.total)
+        let user = Double(new.user - old.user) / elapsed
+        let system = Double(new.system - old.system) / elapsed
+        return CPUSplit(user: user, system: system, idle: max(0, 1 - user - system))
     }
 
     /// Fraction of time busy between two samples, 0 to 1; nil when no time passed.

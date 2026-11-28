@@ -57,3 +57,19 @@ extension ByteFormat {
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .memory)
     }
 }
+
+/// Chart series colors: slots 1 to 3 of the validated reference palette, stepped separately for each appearance.
+/// Light-mode aqua is 2.74:1 on the surface, so every segment is always paired with a visible value label.
+enum SeriesColor {
+    static let first = dynamic(light: 0x2A78D6, dark: 0x3987E5)
+    static let second = dynamic(light: 0xEB6834, dark: 0xD95926)
+    static let third = dynamic(light: 0x1BAF7A, dark: 0x199E70)
+
+    private static func dynamic(light: Int, dark: Int) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let hex = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+            return NSColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
+                           blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
+        })
+    }
+}

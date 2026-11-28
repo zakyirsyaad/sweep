@@ -52,6 +52,15 @@ open --env SWEEP_TEST_RULES=/path/to/test-rule.yar build/Sweep.app
 
 Sweep adds a drive icon to the menu bar. Its panel shows malware protection status, free disk space (with a junk scan), memory pressure (with **Free Up**, which runs `purge` and asks for your password), battery and CPU load. Each warning in the health line comes from a fixed threshold: under 10% disk free, memory pressure of 80% or more, battery at 20% or less on battery power, a detection, or the real-time check being off. There is no CPU temperature: macOS has no public API for it. It never removes anything by itself. Closing the main window keeps Sweep running in the menu bar; **Quit Sweep** in the panel exits it.
 
+The arrow on each card opens its detail page:
+
+- **Memory**: available memory, a breakdown into app, wired and compressed memory, pressure with advice, swap used, and the apps using the most memory (helpers counted with their app), each with **Quit**.
+- **CPU**: load split into apps and macOS, load averages, performance and efficiency cores, uptime, and the apps using the most CPU.
+- **Battery**: condition and maximum capacity (from System Information), charge cycles, adapter wattage, and the power flowing in or out. When a weak adapter cannot keep up, it says so instead of showing "Charging".
+- **Disk**: used, purgeable and free space, and links to System Junk, Large Files and Space Lens.
+
+**Quit** asks the app to quit normally, so it can still ask to save documents. Finder, the Dock and Sweep itself are never offered.
+
 **Open Sweep at Login** in the panel registers Sweep as a login item. macOS may ask you to approve it in System Settings > General > Login Items.
 
 ## Permissions

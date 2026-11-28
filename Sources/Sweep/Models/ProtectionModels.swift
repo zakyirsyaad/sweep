@@ -3,43 +3,6 @@ import Observation
 import SweepCore
 import UserNotifications
 
-/// Live machine readings for the menu bar panel. Sampled only while something shows them.
-@MainActor
-@Observable
-final class SystemStatsModel {
-    private(set) var memory: MemoryStatus?
-    private(set) var cpuLoad: Double?
-    private(set) var battery: BatteryStatus?
-    private(set) var xprotect: XProtectStatus?
-    private var lastTicks: CPUTicks?
-    private var lastRefresh: ContinuousClock.Instant?
-
-    static let sampleInterval: Duration = .seconds(2)
-    /// When the panel and the Malware screen both sample, the second loop's calls are skipped,
-    /// so CPU load is always measured over a full interval.
-    static let minimumRefreshGap: Duration = .milliseconds(1500)
-
-    /// Runs until the calling task is cancelled (the view disappears).
-    func sample() async {
-        if xprotect == nil { xprotect = await XProtectStatus.current() }
-        while !Task.isCancelled {
-            refresh()
-            try? await Task.sleep(for: Self.sampleInterval)
-        }
-    }
-
-    func refresh() {
-        let now = ContinuousClock.now
-        if let lastRefresh, now - lastRefresh < Self.minimumRefreshGap { return }
-        lastRefresh = now
-        memory = MemoryStatus.current()
-        battery = BatteryStatus.current()
-        guard let ticks = CPULoad.readTicks() else { return }
-        if let lastTicks, let load = CPULoad.usage(from: lastTicks, to: ticks) { cpuLoad = load }
-        lastTicks = ticks
-    }
-}
-
 struct Detection: Identifiable, Hashable {
     let id = UUID()
     let url: URL
