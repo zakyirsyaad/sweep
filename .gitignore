@@ -3,3 +3,6 @@ build/
 .swiftpm/
 .remember/
 .DS_Store
+
+# Private notes, not published
+docs/ANALYSIS.md

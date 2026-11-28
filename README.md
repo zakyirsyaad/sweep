@@ -1,6 +1,6 @@
 # Sweep
 
-A native macOS cleanup utility: junk scan, app uninstaller with leftovers, large files, duplicates, background items, maintenance tasks and a folder-size lens.
+A native macOS cleanup utility: junk scan, app uninstaller with leftovers, large files, duplicates, background items, maintenance tasks and a folder-size lens. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how it works and what it leaves out.
 
 Sweep moves removed items to the Trash. The only permanent deletion is emptying items that are already in the Trash, and the confirmation dialog says so.
 
