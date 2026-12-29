@@ -59,6 +59,7 @@ struct RealtimeStatusBar: View {
                 Text("\(Plural.files(monitor.droppedCount)) not checked because too many arrived at once. Scan for malware to check them.")
                     .font(.caption).foregroundStyle(Theme.warningText)
             }
+            StillRunningNote(agents: monitor.stillRunning, dismiss: monitor.dismissStillRunning)
             ForEach(monitor.detections) { detection in
                 DetectionRow(detection: detection, monitor: monitor)
             }

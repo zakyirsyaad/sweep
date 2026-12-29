@@ -10,12 +10,19 @@ final class LaunchItemsModel {
     private(set) var state: State = .idle
     private(set) var items: [LaunchItem] = []
     private(set) var lastFailure: String?
+    /// Removed agents whose program may still be running, until the user dismisses the warning.
+    private(set) var stillRunning: [URL] = []
     private(set) var removingID: URL?
 
     private let scanner: LaunchItemScanner
+    private let remover: Remover
+    private let unload: AgentUnloader
 
-    init(scanner: LaunchItemScanner = .standard()) {
+    init(scanner: LaunchItemScanner = .standard(), remover: Remover = Remover(),
+         unload: @escaping AgentUnloader = LaunchItemRemover.unload) {
         self.scanner = scanner
+        self.remover = remover
+        self.unload = unload
     }
 
     /// Nil until the items have been read, so "not checked yet" is never shown as "nothing broken".
@@ -35,11 +42,14 @@ final class LaunchItemsModel {
     func remove(_ item: LaunchItem) async {
         removingID = item.id
         lastFailure = nil
-        let report = await LaunchItemRemover.remove(item)
+        let report = await LaunchItemRemover.remove(item, remover: remover, unload: unload)
         removingID = nil
         lastFailure = report.failures.first.map { "\($0.url.lastPathComponent): \($0.reason)" }
+        stillRunning = stillRunning.filter { $0 != item.plistURL } + report.stillRunning
         await load()
     }
+
+    func dismissStillRunning() { stillRunning = [] }
 }
 
 @MainActor

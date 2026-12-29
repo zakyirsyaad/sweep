@@ -23,6 +23,7 @@ struct LaunchItemsView: View {
                 if let failure = model.lastFailure {
                     Text(failure).foregroundStyle(Theme.warningText)
                 }
+                StillRunningNote(agents: model.stillRunning, dismiss: model.dismissStillRunning)
             }
             ForEach(LaunchItem.Scope.allCases, id: \.self) { scope in
                 let items = model.items(in: scope)
@@ -79,6 +80,7 @@ struct LaunchItemsView: View {
                 ProgressView().controlSize(.small)
             } else if item.scope.isRemovable {
                 Button("Remove") { pendingRemoval = item }
+                    .disabled(model.removingID != nil)
                     .accessibilityLabel("Remove \(item.label)")
             }
         }

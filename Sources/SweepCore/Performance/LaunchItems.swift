@@ -105,48 +105,96 @@ public struct LaunchItemScanner: Sendable {
     }
 }
 
-/// Returns whether a running agent was stopped.
-public typealias AgentUnloader = @Sendable (URL) async -> Bool
+public enum AgentStopOutcome: Sendable {
+    case stopped
+    case notLoaded
+    /// launchd still lists the agent, or did not say.
+    case mayStillRun
+}
+
+public typealias AgentUnloader = @Sendable (URL) async -> AgentStopOutcome
 
 extension Remover {
     /// `remove`, but first stops any of the user's launch agents among the items. Trashing only the
     /// plist would leave the program running until the next login. Items the policy refuses are not stopped.
     public func removeStoppingAgents(_ items: [CleanupItem], disposal: Disposal,
                                      unload: AgentUnloader = LaunchItemRemover.unload) async -> RemovalReport {
-        var stopped = Set<URL>()
+        var outcomes: [URL: AgentStopOutcome] = [:]
         if disposal == .moveToTrash {
             for item in items where policy.isUserLaunchAgent(item.url) && (try? policy.validate(item.url)) != nil {
                 // Before trashing, because launchctl needs the file to find the agent.
-                if await unload(item.url) { stopped.insert(item.url) }
+                outcomes[item.url] = await unload(item.url)
             }
         }
         let report = remove(items, disposal: disposal)
         let failures = report.failures.map { failure in
-            guard stopped.contains(failure.url), !FolderAccess.isGone(failure.url) else { return failure }
+            guard outcomes[failure.url] == .stopped, !FolderAccess.isGone(failure.url) else { return failure }
             return RemovalFailure(url: failure.url, reason: failure.reason
                 + " The agent was stopped, but it can start again at your next login.")
         }
+        // An agent whose file is still there was not removed, so its failure says enough.
+        let kept = Set(failures.map(\.url).filter { !FolderAccess.isGone($0) })
+        let stillRunning = items.map(\.url).filter { outcomes[$0] == .mayStillRun && !kept.contains($0) }
         return RemovalReport(freedBytes: report.freedBytes, trashedBytes: report.trashedBytes,
-                             removedCount: report.removedCount, failures: failures)
+                             removedCount: report.removedCount, failures: failures, stillRunning: stillRunning)
     }
 }
 
 public enum LaunchItemRemover {
     /// Unloads the agent from the user's launchd domain, then moves its plist to the Trash.
-    public static func remove(_ item: LaunchItem, remover: Remover = Remover()) async -> RemovalReport {
+    public static func remove(_ item: LaunchItem, remover: Remover = Remover(),
+                              unload: AgentUnloader = LaunchItemRemover.unload) async -> RemovalReport {
         guard item.scope.isRemovable else {
             return failure(item.plistURL, "System-wide items need administrator rights to remove.")
         }
         let size = SizeCalculator.allocatedSize(of: item.plistURL)
-        return await remover.removeStoppingAgents([CleanupItem(url: item.plistURL, size: size)], disposal: .moveToTrash)
+        return await remover.removeStoppingAgents([CleanupItem(url: item.plistURL, size: size)],
+                                                  disposal: .moveToTrash, unload: unload)
     }
 
     /// Stops a user agent so it does not keep running from a plist that is about to be trashed.
-    /// Fails harmlessly when the agent is not loaded.
-    public static func unload(_ plistURL: URL) async -> Bool {
-        let result = try? await ProcessRunner.run(executable: "/bin/launchctl",
-                                                  arguments: ["bootout", "gui/\(getuid())", plistURL.path])
-        return result?.status == 0
+    public static func unload(_ plistURL: URL) async -> AgentStopOutcome {
+        await stop(plistURL, launchctl: "/bin/launchctl")
+    }
+
+    private static let launchctlTimeout: Duration = .seconds(30)
+    private static let maximumLoadedChecks = 6
+    /// `launchctl print` exits with this for a label launchd does not know.
+    private static let unknownServiceStatus: Int32 = 113
+
+    /// `bootout` fails with the same code for an agent that is not loaded and for one it could not stop,
+    /// so after a failure launchd is asked whether it still has the agent. The label comes from the file:
+    /// an agent whose file was given another label after it was loaded cannot be found this way.
+    static func stop(_ plistURL: URL, launchctl: String,
+                     checkInterval: Duration = .milliseconds(500)) async -> AgentStopOutcome {
+        let label = LaunchItemScanner.parse(plistURL, scope: .userAgent).label
+        var outcomes: [AgentStopOutcome] = []
+        // Agents for background sessions run in the user domain, and one file can be loaded in both.
+        for domain in ["gui/\(getuid())", "user/\(getuid())"] {
+            outcomes.append(await stop(plistURL, label: label, in: domain, launchctl: launchctl, checkInterval: checkInterval))
+        }
+        if outcomes.contains(.mayStillRun) { return .mayStillRun }
+        return outcomes.contains(.stopped) ? .stopped : .notLoaded
+    }
+
+    private static func stop(_ plistURL: URL, label: String, in domain: String, launchctl: String,
+                             checkInterval: Duration) async -> AgentStopOutcome {
+        func status(_ arguments: [String]) async -> Int32? {
+            let result = try? await ProcessRunner.run(executable: launchctl, arguments: arguments, timeout: launchctlTimeout)
+            return result.flatMap { $0.timedOut ? nil : $0.status }
+        }
+
+        if await status(["bootout", domain, plistURL.path]) == 0 { return .stopped }
+        for check in 0..<maximumLoadedChecks {
+            // An agent that is slow to quit stays listed until it has.
+            if check > 0 { try? await Task.sleep(for: checkInterval) }
+            switch await status(["print", domain + "/" + label]) {
+            case unknownServiceStatus: return check == 0 ? .notLoaded : .stopped
+            case 0: continue
+            default: return .mayStillRun
+            }
+        }
+        return .mayStillRun
     }
 
     private static func failure(_ url: URL, _ reason: String) -> RemovalReport {

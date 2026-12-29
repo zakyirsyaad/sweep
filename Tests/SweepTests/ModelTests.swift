@@ -74,7 +74,7 @@ struct CleanupSessionTests {
         let session = CleanupSession(initialMessage: "", remover: home.remover, unload: { url in
             #expect(FileManager.default.fileExists(atPath: url.path))
             await stopped.add(url)
-            return true
+            return .stopped
         }, scanner: { _ in
             [CleanupGroup(id: "g", title: "", detail: "", disposal: .moveToTrash,
                           items: [CleanupItem(url: agent, size: 1), CleanupItem(url: other, size: 1)])]
@@ -100,7 +100,7 @@ struct DuplicateRemovalTests {
         let original = try home.file("D/a.txt", contents)
         _ = try home.file("D/b.txt", contents)
         let folder = original.deletingLastPathComponent()
-        let session = CleanupSession(initialMessage: "", remover: home.remover, unload: { _ in true }) { _ in
+        let session = CleanupSession(initialMessage: "", remover: home.remover, unload: { _ in .stopped }) { _ in
             DuplicateFinder(roots: [folder]).groups()
         }
         session.scan()
@@ -183,7 +183,7 @@ struct RealtimeMonitorModelTests {
         let home = try ModelHome()
         let engine = try home.engine(script: "for last; do :; done; echo \"Rule_A $last\"")
         let model = RealtimeMonitorModel(engine: engine, folders: [], defaults: isolatedDefaults(enabled: false),
-                                         remover: home.remover, unload: { _ in true })
+                                         remover: home.remover, unload: { _ in .stopped })
         let file = try home.file("Downloads/locked/evil")
         await model.check(file, engine: engine)
         let detection = try #require(model.detections.first)
@@ -193,6 +193,57 @@ struct RealtimeMonitorModelTests {
         await model.trash(detection)
         #expect(model.detections.count == 1)
         #expect(model.removalErrors[detection.id] != nil)
+    }
+
+    @Test("a detected agent that was trashed but not stopped leaves a warning")
+    func agentStillRunning() async throws {
+        let home = try ModelHome()
+        let engine = try home.engine(script: "for last; do :; done; echo \"Rule_A $last\"")
+        let model = RealtimeMonitorModel(engine: engine, folders: [], defaults: isolatedDefaults(enabled: false),
+                                         remover: home.remover, unload: { _ in .mayStillRun })
+        let agent = try home.file("Library/LaunchAgents/evil.plist")
+        await model.check(agent, engine: engine)
+        await model.trash(try #require(model.detections.first))
+        #expect(model.detections.isEmpty && !home.exists(agent))
+        #expect(model.stillRunning == [agent])
+        #expect(HealthCheck.protectionIssues(model).contains("A removed program may still be running"))
+        model.dismissStillRunning()
+        #expect(model.stillRunning.isEmpty)
+        #expect(!HealthCheck.protectionIssues(model).contains("A removed program may still be running"))
+    }
+
+    @Test("a later removal that does stop the agent clears its warning")
+    func agentStoppedLater() async throws {
+        let home = try ModelHome(), attempts = Recorder()
+        let engine = try home.engine(script: "for last; do :; done; echo \"Rule_A $last\"")
+        let model = RealtimeMonitorModel(engine: engine, folders: [], defaults: isolatedDefaults(enabled: false),
+                                         remover: Remover(policy: SafetyPolicy(home: home.url, applicationFolders: [])) {
+                                             try FileManager.default.removeItem(at: $0)
+                                         }, unload: { url in
+            await attempts.add(url)
+            return await attempts.urls.count == 1 ? .mayStillRun : .stopped
+        })
+        for expected in [1, 0] {
+            let agent = try home.file("Library/LaunchAgents/evil.plist")
+            await model.check(agent, engine: engine)
+            await model.trash(try #require(model.detections.first))
+            #expect(model.stillRunning.count == expected)
+        }
+    }
+
+    @Test("removing another background item keeps the warning about the first")
+    func backgroundItems() async throws {
+        let home = try ModelHome()
+        let folder = home.url.appendingPathComponent("Library/LaunchAgents")
+        for name in ["a", "b"] { _ = try home.file("Library/LaunchAgents/\(name).plist") }
+        let model = LaunchItemsModel(scanner: LaunchItemScanner(folders: [(folder, .userAgent)]), remover: home.remover,
+                                     unload: { $0.lastPathComponent == "a.plist" ? .mayStillRun : .stopped })
+        await model.load()
+        for item in model.items { await model.remove(item) }
+        #expect(model.items.isEmpty && model.lastFailure == nil)
+        #expect(model.stillRunning.map(\.lastPathComponent) == ["a.plist"])
+        model.dismissStillRunning()
+        #expect(model.stillRunning.isEmpty)
     }
 
     @Test("rules that break while a folder is re-checked keep its match and stop the real-time check")

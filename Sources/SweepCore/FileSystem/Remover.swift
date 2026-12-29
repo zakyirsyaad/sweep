@@ -13,12 +13,16 @@ public struct RemovalReport: Sendable {
     public let trashedBytes: Int64
     public let removedCount: Int
     public let failures: [RemovalFailure]
+    /// Launch agents whose file is gone while the program they started may still be running.
+    public let stillRunning: [URL]
 
-    public init(freedBytes: Int64, trashedBytes: Int64, removedCount: Int, failures: [RemovalFailure]) {
+    public init(freedBytes: Int64, trashedBytes: Int64, removedCount: Int, failures: [RemovalFailure],
+                stillRunning: [URL] = []) {
         self.freedBytes = freedBytes
         self.trashedBytes = trashedBytes
         self.removedCount = removedCount
         self.failures = failures
+        self.stillRunning = stillRunning
     }
 
     public static let empty = RemovalReport(freedBytes: 0, trashedBytes: 0, removedCount: 0, failures: [])
@@ -27,7 +31,8 @@ public struct RemovalReport: Sendable {
         RemovalReport(freedBytes: freedBytes + other.freedBytes,
                       trashedBytes: trashedBytes + other.trashedBytes,
                       removedCount: removedCount + other.removedCount,
-                      failures: failures + other.failures)
+                      failures: failures + other.failures,
+                      stillRunning: stillRunning + other.stillRunning)
     }
 }
 

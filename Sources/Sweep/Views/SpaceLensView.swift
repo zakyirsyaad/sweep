@@ -42,6 +42,7 @@ struct SpaceLensView: View {
             if let report = model.lastReport, report.removedCount > 0 || !report.failures.isEmpty {
                 VStack(alignment: .leading) {
                     Text(RemovalSummary.headline(report) + ".").foregroundStyle(Theme.reclaimText)
+                    StillRunningNote(agents: report.stillRunning)
                     if !report.failures.isEmpty { FailureList(failures: report.failures) }
                 }
                 .padding(.horizontal, 20).frame(maxWidth: .infinity, alignment: .leading)

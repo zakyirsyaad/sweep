@@ -24,7 +24,7 @@ Every removal goes through `SafetyPolicy`, then `Remover`.
 - Off limits: the home folder's top-level folders themselves; Keychains, iCloud Drive, CloudStorage, Mail, Messages, Photos, Notes, Reminders, Safari, Calendars, Contacts, browser profiles, and credential and shell files such as `.ssh`, `.aws` and `.zshrc`, at any depth; anything outside home except a whole `.app` in an applications folder and files inside `/Users/Shared`.
 - A folder that contains a protected location or a personal library (Photos, Music, TV, iMovie, Final Cut Pro, Photo Booth) is refused too, and so is one Sweep cannot look through. When a protected location is a symlink, the files it points at are protected as well. A library already in the Trash can be deleted from there.
 - Ordinary documents are not protected: Large Files, Duplicates and Space Lens can move them to the Trash.
-- A user launch agent is stopped before its file goes to the Trash, whichever screen removes it.
+- A user launch agent is stopped before its file goes to the Trash, whichever screen removes it. If launchd does not confirm that it stopped, `RemovalReport.stillRunning` names it and the screen says its program may still be running.
 - Before a duplicate is removed, a copy that stays is read again to confirm it still has the same contents.
 - Moving to the Trash is the default. Permanent deletion is refused outside `~/.Trash`.
 - Reports distinguish bytes freed from bytes moved to the Trash, so the UI never claims space came back when it did not.

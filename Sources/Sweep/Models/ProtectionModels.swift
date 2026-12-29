@@ -53,6 +53,8 @@ final class RealtimeMonitorModel {
     private(set) var detections: [Detection] = []
     /// Why the last attempt to trash a detection failed, keyed by detection.
     private(set) var removalErrors: [Detection.ID: String] = [:]
+    /// Agents trashed from here whose program may still be running, until the user dismisses the warning.
+    private(set) var stillRunning: [URL] = []
     private(set) var watchedFolderCount = 0
     var isEnabled: Bool {
         didSet {
@@ -250,8 +252,11 @@ final class RealtimeMonitorModel {
         }
         for removed in detections where removed.removalTarget == target { removalErrors[removed.id] = nil }
         detections.removeAll { $0.removalTarget == target }
+        stillRunning = stillRunning.filter { $0 != target } + report.stillRunning
         forgetMissingFiles()
     }
+
+    func dismissStillRunning() { stillRunning = [] }
 
     func fullScanStarted() { dropsBeforeFullScan = droppedCount }
 

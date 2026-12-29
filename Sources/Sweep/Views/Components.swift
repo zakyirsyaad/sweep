@@ -111,6 +111,7 @@ struct CompletionState: View {
             Text(RemovalSummary.detail(report))
                 .font(.title3).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            StillRunningNote(agents: report.stillRunning)
             if !report.failures.isEmpty {
                 FailureList(failures: report.failures)
             }
@@ -139,6 +140,32 @@ enum RemovalSummary {
     static func detail(_ report: RemovalReport) -> String {
         let count = "\(Plural.items(report.removedCount)) removed."
         return report.trashedBytes > 0 ? count + " Empty the Trash to get the space back." : count
+    }
+
+    /// Nil when every agent was stopped.
+    static func stillRunning(_ agents: [URL]) -> String? {
+        guard !agents.isEmpty else { return nil }
+        let names = agents.map(\.lastPathComponent).joined(separator: ", ")
+        return agents.count == 1
+            ? "\(names) is gone, but the program it started may still be running. Log out to stop it."
+            : "\(names) are gone, but the programs they started may still be running. Log out to stop them."
+    }
+}
+
+struct StillRunningNote: View {
+    let agents: [URL]
+    var dismiss: (() -> Void)?
+
+    var body: some View {
+        if let text = RemovalSummary.stillRunning(agents) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(text).foregroundStyle(Theme.warningText).textSelection(.enabled)
+                if let dismiss {
+                    Spacer()
+                    Button("Dismiss", action: dismiss)
+                }
+            }
+        }
     }
 }
 

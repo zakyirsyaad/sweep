@@ -329,7 +329,7 @@ struct AppRemovalTests {
             unload: { url in
                 #expect(!FileManager.default.fileExists(atPath: app.path))
                 await log.add(url)
-                return true
+                return .stopped
             })
 
         let report = await uninstaller.uninstall(app: CleanupItem(url: app, size: 5), leftovers: [CleanupItem(url: agent, size: 1)])
@@ -340,21 +340,68 @@ struct AppRemovalTests {
         if !appCanBeRemoved { #expect(report.failures.first?.reason.contains("administrator password") == true) }
     }
 
-    @Test("an agent that was stopped but could not be trashed says so", arguments: [true, false])
-    func stoppedButKept(wasStopped: Bool) async throws {
+    @Test("an agent that was stopped but could not be trashed says so", arguments: [AgentStopOutcome.stopped, .notLoaded, .mayStillRun])
+    func stoppedButKept(outcome: AgentStopOutcome) async throws {
         let home = try TempHome()
         let agent = try home.file("Library/LaunchAgents/x.plist"), other = try home.file("Downloads/y")
         let remover = Remover(policy: SafetyPolicy(home: home.url, applicationFolders: [])) { _ in
             throw CocoaError(.fileWriteNoPermission)
         }
         let report = await remover.removeStoppingAgents(
-            [agent, other].map { CleanupItem(url: $0, size: 1) }, disposal: .moveToTrash, unload: { _ in wasStopped })
-        #expect(report.failures.map { $0.reason.contains("next login") } == [wasStopped, false])
+            [agent, other].map { CleanupItem(url: $0, size: 1) }, disposal: .moveToTrash, unload: { _ in outcome })
+        #expect(report.failures.map { $0.reason.contains("next login") } == [outcome == .stopped, false])
+        #expect(report.stillRunning.isEmpty)
 
         try FileManager.default.removeItem(at: agent)
         let gone = await remover.removeStoppingAgents(
-            [CleanupItem(url: agent, size: 1)], disposal: .moveToTrash, unload: { _ in true })
+            [CleanupItem(url: agent, size: 1)], disposal: .moveToTrash, unload: { _ in .stopped })
         #expect(gone.failures.map { $0.reason.contains("next login") } == [false])
+        // The file was deleted elsewhere, but its program can still be running.
+        let orphan = await remover.removeStoppingAgents(
+            [CleanupItem(url: agent, size: 1)], disposal: .moveToTrash, unload: { _ in outcome })
+        #expect(orphan.stillRunning == (outcome == .mayStillRun ? [agent] : []))
+    }
+
+    @Test("an agent that was trashed but not stopped is reported", arguments: [AgentStopOutcome.stopped, .notLoaded, .mayStillRun])
+    func trashedButRunning(outcome: AgentStopOutcome) async throws {
+        let home = try TempHome()
+        let agent = try home.file("Library/LaunchAgents/x.plist"), other = try home.file("Downloads/y")
+        let report = try await remover(home).removeStoppingAgents(
+            [agent, other].map { CleanupItem(url: $0, size: 1) }, disposal: .moveToTrash, unload: { _ in outcome })
+        #expect(report.removedCount == 2 && report.failures.isEmpty)
+        #expect(report.stillRunning == (outcome == .mayStillRun ? [agent] : []))
+        #expect(RemovalReport.empty.merged(with: report).merged(with: .empty).stillRunning == report.stillRunning)
+    }
+
+    /// Exit codes seen from launchctl on macOS 27: `bootout` gives 5 both for an agent that is not loaded and
+    /// for one it could not stop; `print` gives 0 for a loaded agent and 113 for one that is not.
+    @Test("the answer of launchctl decides whether an agent was stopped", arguments: [
+        ("bootout*) exit 0;; print*) exit 1;;", AgentStopOutcome.stopped),
+        ("bootout*) exit 5;; print*) exit 113;;", .notLoaded),
+        ("bootout*) exit 5;; print*) exit 0;;", .mayStillRun),
+        ("bootout*) exit 5;; print*) exit 1;;", .mayStillRun),
+        // Background agents live in the user domain, which the gui domain knows nothing about.
+        ("bootout\\ user*) exit 0;; bootout*) exit 5;; print*) exit 113;;", .stopped),
+        ("bootout*) exit 5;; print\\ user*) exit 0;; print*) exit 113;;", .mayStillRun),
+        ("bootout\\ gui*) exit 0;; bootout*) exit 5;; print*) exit 0;;", .mayStillRun),
+        // Still shutting down at the first check, gone at the second.
+        ("bootout*) exit 36;; print*) if [ -e \"$0.seen\" ]; then exit 113; fi; touch \"$0.seen\";;", .stopped),
+    ])
+    func launchctlAnswers(cases: String, expected: AgentStopOutcome) async throws {
+        let home = try TempHome()
+        let agent = home.url.appendingPathComponent("file-name.plist")
+        try PropertyListSerialization.data(fromPropertyList: ["Label": "the.label"], format: .xml, options: 0).write(to: agent)
+        let tool = home.url.appendingPathComponent("launchctl")
+        try "#!/bin/sh\necho \"$@\" >> \"$0.log\"\ncase \"$1 $2\" in \(cases) esac\n".write(to: tool, atomically: true, encoding: .utf8)
+        chmod(tool.path, 0o755)
+
+        let outcome = await LaunchItemRemover.stop(agent, launchctl: tool.path, checkInterval: .milliseconds(10))
+
+        #expect(outcome == expected)
+        let calls = try String(contentsOfFile: tool.path + ".log", encoding: .utf8).split(separator: "\n")
+        let domains = ["gui/\(getuid())", "user/\(getuid())"]
+        #expect(calls.filter { $0.hasPrefix("bootout") } == domains.map { "bootout \($0) \(agent.path)" })
+        #expect(Set(calls.filter { $0.hasPrefix("print") }.map(String.init)).isSubset(of: domains.map { "print \($0)/the.label" }))
     }
 
     @Test("an agent the policy refuses is not stopped")
@@ -362,7 +409,7 @@ struct AppRemovalTests {
         let home = try TempHome(), log = Log()
         let outside = URL(fileURLWithPath: "/Library/LaunchAgents/x.plist")
         let report = try await remover(home).removeStoppingAgents(
-            [CleanupItem(url: outside, size: 1)], disposal: .moveToTrash, unload: { await log.add($0); return true })
+            [CleanupItem(url: outside, size: 1)], disposal: .moveToTrash, unload: { await log.add($0); return .stopped })
         #expect(report.failures.count == 1)
         #expect(await log.stopped.isEmpty)
     }
