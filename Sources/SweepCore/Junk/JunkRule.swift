@@ -3,11 +3,11 @@ import Foundation
 /// Facts about the machine that scanners need. Injected so tests can point at a temp folder.
 public struct ScanEnvironment: Sendable {
     public let home: URL
-    public let runningBundleIDs: Set<String>
+    public let runningApps: RunningApps
 
-    public init(home: URL, runningBundleIDs: Set<String> = []) {
+    public init(home: URL, runningBundleIDs: Set<String> = [], runningAppNames: Set<String> = []) {
         self.home = home
-        self.runningBundleIDs = runningBundleIDs
+        runningApps = RunningApps(bundleIDs: runningBundleIDs, names: runningAppNames)
     }
 }
 
@@ -27,7 +27,7 @@ public struct JunkRule: Sendable, Identifiable {
     public let disposal: Disposal
     public let source: Source
     public let excludedNames: Set<String>
-    /// Skip children named after a running app's bundle ID, so live caches are left alone.
+    /// Skip children that belong to a running app, so live caches are left alone.
     public let skipsRunningApps: Bool
 
     public init(id: String, title: String, detail: String, selectedByDefault: Bool = true,
@@ -69,8 +69,7 @@ public struct JunkRule: Sendable, Identifiable {
 
     private func isIncluded(_ url: URL, environment: ScanEnvironment) -> Bool {
         let name = url.lastPathComponent
-        if excludedNames.contains(name) { return false }
-        if skipsRunningApps && environment.runningBundleIDs.contains(name) { return false }
-        return true
+        if excludedNames.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) { return false }
+        return !(skipsRunningApps && environment.runningApps.owns(cacheNamed: name))
     }
 }

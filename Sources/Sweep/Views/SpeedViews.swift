@@ -34,9 +34,7 @@ struct LaunchItemsView: View {
                 } header: {
                     Text(scope.rawValue)
                 } footer: {
-                    if !scope.isRemovable && !items.isEmpty {
-                        Text("Shown for review. Removing these needs administrator rights, so use the app that installed them.")
-                    }
+                    if !items.isEmpty, let note = reviewNote(for: scope) { Text(note) }
                 }
             }
         }
@@ -55,6 +53,16 @@ struct LaunchItemsView: View {
         }
     }
 
+    private func reviewNote(for scope: LaunchItem.Scope) -> String? {
+        switch scope {
+        case .userAgent: nil
+        case .systemAgent, .systemDaemon:
+            "Shown for review. Removing these needs administrator rights, so use the app that installed them."
+        case .embedded:
+            "These come with an app and go away when you uninstall it. Turn them on or off in System Settings, under General > Login Items. Sweep cannot tell which ones are on."
+        }
+    }
+
     private func row(_ item: LaunchItem) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
@@ -63,7 +71,7 @@ struct LaunchItemsView: View {
                     if item.isBroken { Text("Broken").font(.caption.weight(.semibold)).foregroundStyle(Theme.warningText) }
                     if item.isDisabled { Text("Disabled").font(.caption).foregroundStyle(.secondary) }
                 }
-                Text(item.program ?? "No program listed").font(.caption).foregroundStyle(.secondary)
+                Text(item.isUnreadable ? "This file could not be read" : item.program ?? "No program listed").font(.caption).foregroundStyle(.secondary)
                     .lineLimit(1).truncationMode(.head).textSelection(.enabled)
             }
             Spacer()
@@ -125,8 +133,8 @@ struct MaintenanceView: View {
             EmptyView()
         case .running:
             Text("Running").font(.callout).foregroundStyle(.secondary)
-        case .succeeded:
-            Text("Done").font(.callout.weight(.medium)).foregroundStyle(Theme.reclaimText)
+        case .succeeded(let date):
+            Text("Done at \(date.formatted(date: .omitted, time: .shortened))").font(.callout.weight(.medium)).foregroundStyle(Theme.reclaimText)
         case .failed(let message):
             Text(message).font(.callout).foregroundStyle(Theme.warningText).textSelection(.enabled)
         }

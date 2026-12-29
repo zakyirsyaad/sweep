@@ -1,5 +1,12 @@
 import Foundation
 
+public struct LargeFileScan: Sendable {
+    /// Largest first, at most the finder's result limit.
+    public let items: [CleanupItem]
+    public let totalFound: Int
+    public let unreadable: [URL]
+}
+
 /// Finds big files in the user's own folders. ~/Library and app bundles are skipped:
 /// the junk rules cover the first, and the uninstaller covers the second.
 public struct LargeFileFinder: Sendable {
@@ -28,18 +35,21 @@ public struct LargeFileFinder: Sendable {
         .isRegularFileKey, .totalFileAllocatedSizeKey, .fileAllocatedSizeKey, .contentAccessDateKey,
     ]
 
-    public func find() -> [CleanupItem] {
+    public func find() -> LargeFileScan {
         var found: [CleanupItem] = []
+        let log = AccessLog()
         for root in roots {
             guard let enumerator = FileManager.default.enumerator(
                 at: root, includingPropertiesForKeys: Self.keys,
-                options: [.skipsHiddenFiles, .skipsPackageDescendants], errorHandler: { _, _ in true }
+                options: [.skipsHiddenFiles, .skipsPackageDescendants], errorHandler: log.record
             ) else { continue }
 
             var visited = 0
             while let url = enumerator.nextObject() as? URL {
                 visited += 1
-                if visited % Self.cancellationCheckInterval == 0, Task.isCancelled { return [] }
+                if visited % Self.cancellationCheckInterval == 0, Task.isCancelled {
+                    return LargeFileScan(items: [], totalFound: 0, unreadable: [])
+                }
                 guard let values = try? url.resourceValues(forKeys: Set(Self.keys)),
                       values.isRegularFile == true else { continue }
                 let size = SizeCalculator.fileSize(values)
@@ -49,6 +59,20 @@ public struct LargeFileFinder: Sendable {
                                          isSelectedByDefault: false))
             }
         }
-        return Array(found.sorted { $0.size > $1.size }.prefix(resultLimit))
+        return LargeFileScan(items: Array(found.sorted { $0.size > $1.size }.prefix(resultLimit)),
+                             totalFound: found.count, unreadable: log.unreadable)
+    }
+
+    /// The scan as one reviewable group. Empty only when every folder was read and nothing was large enough.
+    public func groups() -> [CleanupGroup] {
+        let scan = find()
+        guard !scan.items.isEmpty || !scan.unreadable.isEmpty else { return [] }
+        let limited = scan.totalFound > scan.items.count
+            ? " Showing the \(scan.items.count) largest of \(scan.totalFound)." : ""
+        return [CleanupGroup(
+            id: "large-files", title: "Files Larger Than \(ByteFormat.string(minimumSize))",
+            detail: "Nothing here is selected for you. Check each file before removing it." + limited,
+            disposal: .moveToTrash, items: scan.items, accessDenied: !scan.unreadable.isEmpty,
+            problem: scan.unreadable.isEmpty ? nil : "Not checked: \(FolderAccess.summary(scan.unreadable)).")]
     }
 }

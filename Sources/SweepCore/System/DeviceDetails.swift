@@ -10,6 +10,7 @@ public struct CPUInfo: Sendable {
     public let efficiencyCores: Int?
     /// 1, 5 and 15 minute load averages: runnable threads, as `uptime` reports them.
     public let loadAverages: [Double]
+    /// Time since the Mac started, sleep included.
     public let uptime: TimeInterval
 
     public static func current() -> CPUInfo {
@@ -20,7 +21,15 @@ public struct CPUInfo: Sendable {
             performanceCores: sysctlInt("hw.perflevel0.logicalcpu"),
             efficiencyCores: sysctlInt("hw.perflevel1.logicalcpu"),
             loadAverages: count == 3 ? averages : [],
-            uptime: ProcessInfo.processInfo.systemUptime)
+            uptime: timeSinceBoot() ?? ProcessInfo.processInfo.systemUptime)
+    }
+
+    /// `systemUptime` stops while the Mac sleeps, so the boot date is used instead.
+    private static func timeSinceBoot() -> TimeInterval? {
+        var boot = timeval()
+        var size = MemoryLayout<timeval>.size
+        guard sysctlbyname("kern.boottime", &boot, &size, nil, 0) == 0, boot.tv_sec > 0 else { return nil }
+        return Date().timeIntervalSince1970 - TimeInterval(boot.tv_sec)
     }
 
     static func sysctlInt(_ name: String) -> Int? {

@@ -8,6 +8,24 @@ struct Detection: Identifiable, Hashable {
     let url: URL
     let rule: String
     let date: Date
+    /// Moving a file out of an app would only break the app, so the whole app goes.
+    /// Worked out once, while the app is still there.
+    let removalTarget: URL
+
+    init(url: URL, rule: String, date: Date) {
+        self.url = url
+        self.rule = rule
+        self.date = date
+        removalTarget = AppBundle.removalTarget(for: url)
+    }
+
+    var isInsideApp: Bool { removalTarget.path != url.path }
+}
+
+/// A new file the real-time check could not vouch for.
+struct UncheckedFile: Equatable {
+    let url: URL
+    let reason: String
 }
 
 /// Checks new files in the folders malware usually arrives in or installs to,
@@ -26,14 +44,19 @@ final class RealtimeMonitorModel {
     private(set) var state: State = .off
     private(set) var lastChecked: URL?
     private(set) var checkedCount = 0
-    private(set) var lastScanError: String?
+    /// Files that were skipped or kept failing, newest first. A later successful check removes them.
+    private(set) var unchecked: [UncheckedFile] = []
+    /// Files that never entered the queue because too many arrived at once.
+    private(set) var droppedCount = 0
+    private var acknowledgedDrops = 0
+    private var dropsBeforeFullScan = 0
     private(set) var detections: [Detection] = []
     /// Why the last attempt to trash a detection failed, keyed by detection.
     private(set) var removalErrors: [Detection.ID: String] = [:]
     private(set) var watchedFolderCount = 0
     var isEnabled: Bool {
         didSet {
-            UserDefaults.standard.set(isEnabled, forKey: Self.enabledKey)
+            defaults.set(isEnabled, forKey: Self.enabledKey)
             apply()
         }
     }
@@ -42,7 +65,12 @@ final class RealtimeMonitorModel {
     private var worker: Task<Void, Never>?
     private let queue = RealtimeScanQueue()
     private let engine: YaraEngine?
+    private let folders: [URL]
+    private let defaults: UserDefaults
+    private let remover: Remover
+    private let unload: AgentUnloader
 
+    static let maximumUncheckedListed = 100
     static let enabledKey = "realtimeMonitorEnabled"
     static let idleInterval: Duration = .seconds(1)
     /// Folders such as ~/Library/LaunchAgents may only appear later; recheck this often.
@@ -54,22 +82,28 @@ final class RealtimeMonitorModel {
                 .map(URL.init(fileURLWithPath:))
     }()
 
-    init() {
-        engine = Self.makeEngine()
-        isEnabled = UserDefaults.standard.object(forKey: Self.enabledKey) as? Bool ?? true
+    init(engine: YaraEngine? = RealtimeMonitorModel.makeEngine(), folders: [URL] = RealtimeMonitorModel.watchedFolders,
+         defaults: UserDefaults = .standard, remover: Remover = Remover(),
+         unload: @escaping AgentUnloader = LaunchItemRemover.unload) {
+        self.engine = engine
+        self.folders = folders
+        self.defaults = defaults
+        self.remover = remover
+        self.unload = unload
+        isEnabled = defaults.object(forKey: Self.enabledKey) as? Bool ?? true
         apply()
     }
 
     /// XProtect rules, plus an optional extra rule file for testing detection end to end
     /// without real malware: SWEEP_TEST_RULES=/path/to/rules.yar.
-    private static func makeEngine() -> YaraEngine? {
+    static func makeEngine() -> YaraEngine? {
         let testRules = ProcessInfo.processInfo.environment["SWEEP_TEST_RULES"].map { [URL(fileURLWithPath: $0)] } ?? []
         let xprotectRules = YaraEngine.xprotectRules.map(URL.init(fileURLWithPath:))
         return YaraEngine(rules: xprotectRules + testRules)
     }
 
-    private static func existingFolders() -> [URL] {
-        watchedFolders.filter { FileManager.default.fileExists(atPath: $0.path) }
+    private func existingFolders() -> [URL] {
+        folders.filter { FileManager.default.fileExists(atPath: $0.path) }
     }
 
     private func apply() {
@@ -91,7 +125,10 @@ final class RealtimeMonitorModel {
 
     /// Starts watching only after the rules are proven to load, then drains the queue until cancelled.
     private func run(engine: YaraEngine) async {
-        if let failure = await probe(engine) {
+        let failure = await probe(engine)
+        // Turned off while the rules were loading: `apply` already set the state.
+        guard !Task.isCancelled else { return }
+        if let failure {
             state = .unavailable(failure)
             return
         }
@@ -109,10 +146,12 @@ final class RealtimeMonitorModel {
             for url in ready where !Task.isCancelled {
                 await check(url, engine: engine)
             }
-            await queue.markScanned(ready)
+            droppedCount = await queue.droppedCount - acknowledgedDrops
+            guard !Task.isCancelled else { return }
             if ContinuousClock.now - lastFolderCheck >= Self.folderRecheckInterval {
                 lastFolderCheck = .now
-                if Self.existingFolders().count != watchedFolderCount { _ = startMonitor() }
+                forgetMissingFiles()
+                if existingFolders().count != watchedFolderCount { _ = startMonitor() }
             }
         }
     }
@@ -133,48 +172,92 @@ final class RealtimeMonitorModel {
     private func startMonitor() -> Bool {
         monitor?.stop()
         let queue = queue
-        let newMonitor = FileMonitor(folders: Self.watchedFolders) { urls in
+        let newMonitor = FileMonitor(folders: folders) { urls in
             Task { await queue.enqueue(urls) }
         }
         guard newMonitor.start() else { return false }
         monitor = newMonitor
-        watchedFolderCount = Self.existingFolders().count
+        watchedFolderCount = existingFolders().count
         return true
     }
 
-    private func check(_ url: URL, engine: YaraEngine) async {
+    func check(_ url: URL, engine: YaraEngine) async {
         do {
             let result = try await engine.scan(url)
-            lastChecked = url
-            checkedCount += 1
-            lastScanError = nil
-            for match in result.matches where !detections.contains(where: { $0.url == match.url && $0.rule == match.rule }) {
-                let detection = Detection(url: match.url, rule: match.rule, date: .now)
-                detections.insert(detection, at: 0)
-                await notify(detection)
-            }
-        } catch let error as YaraError {
-            if case .rulesFailed = error {
-                monitor?.stop()
-                state = .unavailable(error.description)
-                worker?.cancel()
+            await queue.markScanned([url])
+            for match in result.matches { await record(match) }
+            if let reason = result.skippedReason {
+                noteUnchecked(url, reason)
+            } else if !result.unreadable.isEmpty {
+                noteUnchecked(url, "Part of it could not be read.")
+            } else if let large = result.oversized.first {
+                noteUnchecked(url, "It holds files too large to scan, such as \(large.lastPathComponent).")
             } else {
-                lastScanError = error.description
+                unchecked.removeAll { $0.url == url }
+                lastChecked = url
+                checkedCount += 1
             }
         } catch {
-            lastScanError = "Could not check \(url.lastPathComponent): \(error.localizedDescription)"
+            // Turning the check off stops the scan; that is not a failure of the file.
+            guard !Task.isCancelled else { return }
+            if case YaraError.rulesFailed = error {
+                monitor?.stop()
+                state = .unavailable(String(describing: error))
+                worker?.cancel()
+                return
+            }
+            if case YaraError.timedOut = error {
+                // Another try would hold up every newer file for just as long.
+                await queue.markScanned([url])
+                noteUnchecked(url, String(describing: error))
+                return
+            }
+            let willRetry = await queue.markFailed(url)
+            if !willRetry { noteUnchecked(url, (error as? YaraError)?.description ?? error.localizedDescription) }
         }
     }
 
-    func trash(_ detection: Detection) {
-        let size = SizeCalculator.allocatedSize(of: detection.url)
-        let report = Remover().remove([CleanupItem(url: detection.url, size: size)], disposal: .moveToTrash)
-        if let failure = report.failures.first, FileManager.default.fileExists(atPath: detection.url.path) {
+    private func record(_ match: YaraMatch) async {
+        guard !detections.contains(where: { $0.url == match.url && $0.rule == match.rule }) else { return }
+        let detection = Detection(url: match.url, rule: match.rule, date: .now)
+        detections.insert(detection, at: 0)
+        await notify(detection)
+    }
+
+    /// A file deleted before its check, such as a temporary file, needs no warning.
+    private func noteUnchecked(_ url: URL, _ reason: String) {
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        let others = unchecked.filter { $0.url != url }
+        unchecked = [UncheckedFile(url: url, reason: reason)] + others.prefix(Self.maximumUncheckedListed - 1)
+    }
+
+    private func forgetMissingFiles() {
+        unchecked.removeAll { !FileManager.default.fileExists(atPath: $0.url.path) }
+    }
+
+    func trash(_ detection: Detection) async {
+        let target = detection.removalTarget
+        let remover = remover, unload = unload
+        let report = await Task.detached {
+            let item = CleanupItem(url: target, size: SizeCalculator.allocatedSize(of: target))
+            return await remover.removeStoppingAgents([item], disposal: .moveToTrash, unload: unload)
+        }.value
+        if let failure = report.failures.first, FileManager.default.fileExists(atPath: target.path) {
             removalErrors[detection.id] = failure.reason
             return
         }
-        removalErrors[detection.id] = nil
-        detections.removeAll { $0.url == detection.url }
+        for removed in detections where removed.removalTarget == target { removalErrors[removed.id] = nil }
+        detections.removeAll { $0.removalTarget == target }
+        forgetMissingFiles()
+    }
+
+    func fullScanStarted() { dropsBeforeFullScan = droppedCount }
+
+    /// A full scan covers every watched folder, so files dropped before it started are now checked.
+    func fullScanFinished() {
+        acknowledgedDrops += dropsBeforeFullScan
+        droppedCount -= dropsBeforeFullScan
+        dropsBeforeFullScan = 0
     }
 
     func dismiss(_ detection: Detection) {

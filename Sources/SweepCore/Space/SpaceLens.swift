@@ -5,6 +5,8 @@ public struct SpaceNode: Identifiable, Hashable, Sendable {
     public let url: URL
     public let size: Int64
     public let isDirectory: Bool
+    /// Part of this folder could not be read, so `size` is too low.
+    public let isIncomplete: Bool
 
     public var name: String { url.lastPathComponent }
 }
@@ -31,13 +33,15 @@ public enum SpaceLens {
             }
             return collected
         }
-        return DirectoryListingResult(nodes: nodes.sorted { $0.size > $1.size }, accessDenied: listing.accessDenied)
+        return DirectoryListingResult(nodes: nodes.sorted { $0.size > $1.size },
+                                      accessDenied: listing.accessDenied || nodes.contains(where: \.isIncomplete))
     }
 
     static func measure(_ url: URL) -> SpaceNode {
         let isDirectory = (try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey]))
             .map { $0.isDirectory == true && $0.isPackage != true } ?? false
-        return SpaceNode(url: url, size: SizeCalculator.allocatedSize(of: url), isDirectory: isDirectory)
+        let size = SizeCalculator.measure(url)
+        return SpaceNode(url: url, size: size.bytes, isDirectory: isDirectory, isIncomplete: size.isIncomplete)
     }
 }
 

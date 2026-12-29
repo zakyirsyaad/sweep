@@ -11,12 +11,19 @@ public enum JunkRules {
         "com.apple.amsengagementd", "com.apple.nsurlsessiond",
     ]
 
+    /// Package managers' and tools' downloads in Library/Caches. Large and slow to fetch again,
+    /// so they belong with the developer caches rather than the ones cleaned by default.
+    static let developerCacheNames: Set<String> = [
+        "Homebrew", "ms-playwright", "Cypress", "electron", "pip", "Yarn", "bun", "pnpm", "node-gyp",
+        "CocoaPods", "org.swift.swiftpm", "go-build",
+    ]
+
     public static let all: [JunkRule] = [
         JunkRule(
             id: "user-caches", title: "User Cache Files",
             detail: "Temporary data apps keep to load faster. Apps recreate what they need. Caches of running apps are skipped.",
             source: .childrenOf(["Library/Caches"]),
-            excludedNames: protectedCacheNames, skipsRunningApps: true),
+            excludedNames: protectedCacheNames.union(developerCacheNames), skipsRunningApps: true),
         JunkRule(
             id: "user-logs", title: "User Log Files",
             detail: "Activity and crash logs written by apps and macOS services.",
@@ -45,9 +52,10 @@ public enum JunkRules {
             source: .childrenOf(["Library/Developer/Xcode/Archives"])),
         JunkRule(
             id: "package-caches", title: "Developer Package Caches",
-            detail: "Download caches for npm, Gradle and Cargo. Packages download again on the next install.",
+            detail: "Download caches for npm, Gradle, Cargo, Homebrew, Playwright and similar tools. Packages download again on the next install.",
             selectedByDefault: false,
-            source: .paths([".npm/_cacache", ".gradle/caches", ".cargo/registry/cache"])),
+            source: .paths([".npm/_cacache", ".gradle/caches", ".cargo/registry/cache"]
+                + developerCacheNames.sorted().map { "Library/Caches/" + $0 })),
         JunkRule(
             id: "local-ai-models", title: "Local AI Models",
             detail: "Model weights downloaded by Hugging Face, Ollama and LM Studio. Projects that use them will download them again.",
@@ -65,7 +73,8 @@ public enum JunkRules {
             source: .childrenOf(["Library/Application Support/MobileSync/Backup"])),
         JunkRule(
             id: "trash", title: "Trash",
-            detail: "Items already in your Trash. Emptying it deletes them permanently.",
+            detail: "Items already in your Trash. Selecting them deletes them permanently, so nothing here is selected for you.",
+            selectedByDefault: false,
             disposal: .deletePermanently,
             source: .childrenOf([".Trash"])),
     ]

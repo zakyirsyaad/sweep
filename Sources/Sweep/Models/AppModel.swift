@@ -56,6 +56,7 @@ enum Module: String, CaseIterable, Identifiable, Hashable {
 final class AppModel {
     var selectedModule: Module? = .smartCare
     private(set) var disk: DiskStatus? = DiskStatus.current()
+    let diskName = DiskDetails.current()?.name ?? "Startup Disk"
 
     let junk = CleanupSession.junk()
     let largeFiles = CleanupSession.largeFiles()
@@ -70,6 +71,13 @@ final class AppModel {
     }
     let stats = SystemStatsModel()
     let realtime = RealtimeMonitorModel()
+
+    init() {
+        malware.onScanStart = { [realtime] in realtime.fullScanStarted() }
+        malware.onScanFinish = { [realtime] groups in
+            if MalwareScanner.scannedEveryLocation(groups) { realtime.fullScanFinished() }
+        }
+    }
 
     func refreshDisk() {
         disk = DiskStatus.current()

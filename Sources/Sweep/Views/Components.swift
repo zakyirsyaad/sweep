@@ -167,7 +167,7 @@ struct AccessBanner: View {
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "lock").accessibilityHidden(true)
-            Text("Some folders could not be read. Give Sweep Full Disk Access to include them.")
+            Text("Some folders could not be read, so these results are incomplete. Full Disk Access lets Sweep read most of them.")
             Spacer()
             Button("Open Privacy Settings") { openURL(SystemLinks.fullDiskAccess) }
         }
@@ -192,6 +192,8 @@ struct ItemRow: View {
                     Text(SystemLinks.abbreviated(item.url)).lineLimit(1).truncationMode(.head)
                     if let date = item.lastAccess {
                         Text("Opened \(date.formatted(.relative(presentation: .named)))")
+                    } else if let date = item.created {
+                        Text("Created \(date.formatted(.relative(presentation: .named)))")
                     }
                 }
                 .font(.caption).foregroundStyle(.secondary)

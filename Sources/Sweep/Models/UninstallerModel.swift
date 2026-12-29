@@ -27,6 +27,18 @@ final class UninstallerModel {
 
     var selectedApp: InstalledApp? { apps.first { $0.url == selectedAppID } }
 
+    /// Another installed copy still uses the same support files, so none are offered.
+    var selectedAppHasOtherCopy: Bool { selectedApp.map(hasOtherCopy) ?? false }
+
+    func hasOtherCopy(_ app: InstalledApp) -> Bool {
+        apps.contains { $0.url != app.url && $0.bundleID.caseInsensitiveCompare(app.bundleID) == .orderedSame }
+    }
+
+    /// Two rows would look the same without their location.
+    func needsLocation(_ app: InstalledApp) -> Bool {
+        hasOtherCopy(app) || apps.contains { $0.url != app.url && $0.name == app.name }
+    }
+
     var removalSize: Int64 {
         (selectedApp?.size ?? 0) + leftovers.filter { leftoverSelection.contains($0.url) }.reduce(0) { $0 + $1.size }
     }
@@ -61,20 +73,26 @@ final class UninstallerModel {
 
     func uninstallSelected() async {
         guard let app = selectedApp else { return }
-        if !NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleID).isEmpty {
-            detailState = .blocked("\(app.name) is running. Quit it, then try again.")
+        let chosen = leftovers.filter { leftoverSelection.contains($0.url) }
+        if let running = runningCopy(of: app, includingOthers: !chosen.isEmpty) {
+            let location = running.path == app.url.path ? "" : " from \(SystemLinks.abbreviated(running))"
+            detailState = .blocked("\(app.name) is running\(location). Quit it, then try again.")
             return
         }
         detailState = .removing
-        let chosen = leftovers.filter { leftoverSelection.contains($0.url) }
-        for agent in chosen where agent.url.deletingLastPathComponent().lastPathComponent == "LaunchAgents" {
-            await LaunchItemRemover.unload(agent.url)
-        }
         let appItem = CleanupItem(url: app.url, size: app.size)
-        let report = await Task.detached { Uninstaller().uninstall(app: appItem, leftovers: chosen) }.value
+        let report = await Task.detached { await Uninstaller().uninstall(app: appItem, leftovers: chosen) }.value
         // Reloading can clear the selection, which resets the detail; set the result afterwards so it stays visible.
         await loadApps()
         detailState = .finished(report)
+    }
+
+    /// A copy running from another folder, such as a disk image, uses the same support files.
+    /// It only matters when those are about to be removed.
+    private func runningCopy(of app: InstalledApp, includingOthers: Bool) -> URL? {
+        NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleID)
+            .map { $0.bundleURL ?? app.url }
+            .first { includingOthers || $0.resolvingSymlinksInPath().path == app.url.resolvingSymlinksInPath().path }
     }
 
     func dismissResult() {

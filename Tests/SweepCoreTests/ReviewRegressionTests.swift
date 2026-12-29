@@ -69,13 +69,13 @@ struct ReviewRegressionTests {
     }
 
     @Test("leftovers are left alone when the app itself cannot be removed")
-    func uninstallStopsOnAppFailure() throws {
+    func uninstallStopsOnAppFailure() async throws {
         let home = try TempHome()
         let leftover = try home.file("Library/Preferences/com.vendor.app.plist")
         let policy = SafetyPolicy(home: home.url, applicationFolders: [])
         let appOutsideRoots = URL(fileURLWithPath: "/System/Applications/Vendor.app")
 
-        let report = Uninstaller(remover: Remover(policy: policy)).uninstall(
+        let report = await Uninstaller(remover: Remover(policy: policy)).uninstall(
             app: CleanupItem(url: appOutsideRoots, size: 1),
             leftovers: [CleanupItem(url: leftover, size: 1)])
 
@@ -141,7 +141,7 @@ struct ReviewRegressionTests {
         try FileManager.default.linkItem(at: original, to: home.url.appendingPathComponent("Downloads/a/report-link.pdf"))
         try home.file("Downloads/b/report.pdf", bytes: 50_000, fill: 3)
 
-        let sets = DuplicateFinder(roots: [home.url.appendingPathComponent("Downloads")]).find()
+        let sets = DuplicateFinder(roots: [home.url.appendingPathComponent("Downloads")]).find().sets
 
         let set = try #require(sets.first)
         #expect(sets.count == 1)

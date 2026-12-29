@@ -12,13 +12,23 @@ final class LaunchItemsModel {
     private(set) var lastFailure: String?
     private(set) var removingID: URL?
 
-    var brokenCount: Int { items.filter(\.isBroken).count }
+    private let scanner: LaunchItemScanner
+
+    init(scanner: LaunchItemScanner = .standard()) {
+        self.scanner = scanner
+    }
+
+    /// Nil until the items have been read, so "not checked yet" is never shown as "nothing broken".
+    var checkedBrokenCount: Int? { state == .loaded ? brokenCount : nil }
+    /// Items inside apps are left out: they may be switched off, and only go away with their app.
+    private var brokenCount: Int { items.filter { $0.isBroken && $0.scope != .embedded }.count }
 
     func items(in scope: LaunchItem.Scope) -> [LaunchItem] { items.filter { $0.scope == scope } }
 
     func load() async {
         state = .loading
-        items = await Task.detached { LaunchItemScanner.standard().scan() }.value
+        let scanner = scanner
+        items = await Task.detached { scanner.scan() }.value
         state = .loaded
     }
 
@@ -36,10 +46,17 @@ final class LaunchItemsModel {
 @Observable
 final class MaintenanceModel {
     enum TaskStatus: Equatable {
-        case idle, running, succeeded, failed(String)
+        case idle, running, succeeded(Date), failed(String)
     }
 
+    typealias Runner = @Sendable (MaintenanceTask) async throws -> Void
+
     private(set) var statuses: [String: TaskStatus] = [:]
+    private let runner: Runner
+
+    init(runner: @escaping Runner = MaintenanceRunner.run) {
+        self.runner = runner
+    }
 
     func status(of task: MaintenanceTask) -> TaskStatus { statuses[task.id] ?? .idle }
 
@@ -48,8 +65,8 @@ final class MaintenanceModel {
     func run(_ task: MaintenanceTask) async {
         statuses[task.id] = .running
         do {
-            try await MaintenanceRunner.run(task)
-            statuses[task.id] = .succeeded
+            try await runner(task)
+            statuses[task.id] = .succeeded(.now)
         } catch let error as MaintenanceError {
             statuses[task.id] = error == .cancelledByUser ? .idle : .failed(error.description)
         } catch {
@@ -128,7 +145,7 @@ final class SpaceLensModel {
     func removeSelected() async {
         let items = selectedNodes.map { CleanupItem(url: $0.url, size: $0.size) }
         state = .removing
-        lastReport = await Task.detached { Remover().remove(items, disposal: .moveToTrash) }.value
+        lastReport = await Task.detached { await Remover().removeStoppingAgents(items, disposal: .moveToTrash) }.value
         let report = lastReport
         measure()
         lastReport = report

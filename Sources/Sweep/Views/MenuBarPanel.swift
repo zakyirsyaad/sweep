@@ -268,15 +268,22 @@ private struct MemoryCard: View {
                 ProgressView().controlSize(.mini)
                 Text("Freeing memory").font(.caption).foregroundStyle(.secondary)
             }
-        case .succeeded:
-            Text("Inactive memory freed").font(.caption).foregroundStyle(Theme.reclaimText)
+        case .succeeded(let date):
+            Text("Memory freed at \(date.formatted(date: .omitted, time: .shortened))")
+                .font(.caption).foregroundStyle(Theme.reclaimText)
+            purgeButton(task)
         case .failed(let message):
             Text(message).font(.caption).foregroundStyle(Theme.warningText).lineLimit(2)
+            purgeButton(task)
         case .idle:
-            Button("Free Up") { Task { await app.maintenance.run(task) } }
-                .buttonStyle(.link)
-                .help("Runs purge, which asks for your administrator password.")
+            purgeButton(task)
         }
+    }
+
+    private func purgeButton(_ task: MaintenanceTask) -> some View {
+        Button("Free Up") { Task { await app.maintenance.run(task) } }
+            .buttonStyle(.link)
+            .help("Runs purge, which asks for your administrator password.")
     }
 }
 

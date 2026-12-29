@@ -83,7 +83,12 @@ struct SpaceLensView: View {
                 Image(systemName: node.isDirectory ? "folder" : "doc")
                     .foregroundStyle(.secondary).frame(width: 18).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(node.name).lineLimit(1).truncationMode(.middle)
+                    HStack(spacing: 6) {
+                        Text(node.name).lineLimit(1).truncationMode(.middle)
+                        if node.isIncomplete {
+                            Text("Partly unreadable, real size is larger").font(.caption).foregroundStyle(Theme.warningText)
+                        }
+                    }
                     GeometryReader { proxy in
                         Capsule().fill(.secondary.opacity(0.45))
                             .frame(width: max(2, proxy.size.width * CGFloat(Double(node.size) / Double(largest))))

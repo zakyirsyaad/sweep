@@ -7,13 +7,13 @@ struct ProtectionView: View {
     var body: some View {
         // The status bar is a top inset on the scan view rather than a VStack sibling:
         // on this macOS a non-scrolling top-level container in the detail column
-        // collapses the sidebar rows (see docs/ANALYSIS.md).
+        // collapses the sidebar rows.
         CleanupSessionView(
             module: .malware, session: app.malware,
-            explanation: "Checks Downloads, Desktop, Applications, launch agents and other places Mac malware hides, against Apple's XProtect signatures. Background items without a valid code signature are listed for you to review.",
+            explanation: "Checks Downloads, Desktop, Applications, launch agents and other places Mac malware hides, against Apple's XProtect signatures. Background items that run a script or have no signature from an identified developer are listed for you to review.",
             actionTitle: "Scan for Malware",
             emptyTitle: "No threats found",
-            emptyDetail: "Nothing matched Apple's XProtect signatures, and every background item is signed.")
+            emptyDetail: "Nothing matched Apple's XProtect signatures, and every background item is signed by an identified developer.")
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
                 RealtimeStatusBar(monitor: app.realtime, xprotect: app.stats.xprotect)
@@ -51,13 +51,23 @@ struct RealtimeStatusBar: View {
             if let xprotect {
                 Text(XProtectSummary.text(xprotect)).font(.caption).foregroundStyle(.secondary)
             }
-            if let error = monitor.lastScanError {
-                Text(error).font(.caption).foregroundStyle(Theme.warningText)
+            if let latest = monitor.unchecked.first {
+                Text("\(uncheckedCount) not checked. Latest: \(latest.url.lastPathComponent). \(latest.reason)")
+                    .font(.caption).foregroundStyle(Theme.warningText).textSelection(.enabled)
+            }
+            if monitor.droppedCount > 0 {
+                Text("\(Plural.files(monitor.droppedCount)) not checked because too many arrived at once. Scan for malware to check them.")
+                    .font(.caption).foregroundStyle(Theme.warningText)
             }
             ForEach(monitor.detections) { detection in
                 DetectionRow(detection: detection, monitor: monitor)
             }
         }
+    }
+
+    private var uncheckedCount: String {
+        let count = monitor.unchecked.count
+        return count < RealtimeMonitorModel.maximumUncheckedListed ? Plural.files(count) : "\(count) or more new files"
     }
 
     private var isWarning: Bool {
@@ -93,6 +103,10 @@ struct DetectionRow: View {
                 Text(detection.url.lastPathComponent).font(.body.weight(.medium)).lineLimit(1).truncationMode(.middle)
                 Text("Matches \(detection.rule), found \(detection.date.formatted(.relative(presentation: .named)))")
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                if detection.isInsideApp {
+                    Text("Inside \(detection.removalTarget.lastPathComponent). Move to Trash removes the whole app.")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
                 if let error = monitor.removalErrors[detection.id] {
                     Text("Could not move to the Trash: \(error)").font(.caption).foregroundStyle(Theme.warningText)
                         .lineLimit(2).textSelection(.enabled)
@@ -100,7 +114,7 @@ struct DetectionRow: View {
             }
             Spacer()
             Button("Show in Finder") { SystemLinks.revealInFinder([detection.url]) }
-            Button("Move to Trash") { monitor.trash(detection) }
+            Button("Move to Trash") { Task { await monitor.trash(detection) } }
                 .buttonStyle(.borderedProminent).tint(Theme.reclaimFill)
         }
         .padding(8)
