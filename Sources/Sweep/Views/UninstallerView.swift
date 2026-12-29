@@ -28,6 +28,10 @@ struct UninstallerView: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(app.name).lineLimit(1)
+                    if model.needsLocation(app) {
+                        Text((app.url.path as NSString).abbreviatingWithTildeInPath).font(.caption).foregroundStyle(.secondary)
+                            .lineLimit(1).truncationMode(.head)
+                    }
                     Text(app.lastUsed.map { "Opened \($0.formatted(.relative(presentation: .named)))" } ?? "Never opened, or not recorded")
                         .font(.caption).foregroundStyle(.secondary)
                 }
@@ -82,7 +86,11 @@ struct UninstallerView: View {
                     ItemRow(item: CleanupItem(url: app.url, size: app.size), isOn: .constant(true))
                         .disabled(true)
                 }
-                Section(model.leftovers.isEmpty ? "No support files found" : "Support files (\(model.leftovers.count))") {
+                Section(model.leftovers.isEmpty ? "No support files to remove" : "Support files (\(model.leftovers.count))") {
+                    if model.selectedAppHasOtherCopy {
+                        Text("Another copy of \(app.name) is installed and uses the same support files, so they stay.")
+                            .foregroundStyle(.secondary)
+                    }
                     ForEach(model.leftovers) { item in
                         ItemRow(item: item, isOn: Binding(
                             get: { model.leftoverSelection.contains(item.url) },
@@ -107,7 +115,9 @@ struct UninstallerView: View {
             Button("Move to Trash") { Task { await model.uninstallSelected() } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("The app and \(model.leftoverSelection.count) support files move to the Trash, so you can put them back.")
+            Text(model.leftoverSelection.isEmpty
+                 ? "The app moves to the Trash, so you can put it back."
+                 : "The app and \(model.leftoverSelection.count) support files move to the Trash, so you can put them back.")
         }
     }
 }

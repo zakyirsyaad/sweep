@@ -22,10 +22,15 @@ final class CleanupSession {
 
     private let scanner: Scanner
     private let initialMessage: String
+    private let remover: Remover
+    private let unload: AgentUnloader
     private var scanTask: Task<Void, Never>?
 
-    init(initialMessage: String, scanner: @escaping Scanner) {
+    init(initialMessage: String, remover: Remover = Remover(),
+         unload: @escaping AgentUnloader = LaunchItemRemover.unload, scanner: @escaping Scanner) {
         self.initialMessage = initialMessage
+        self.remover = remover
+        self.unload = unload
         self.scanner = scanner
     }
 
@@ -34,6 +39,17 @@ final class CleanupSession {
     var selectedSize: Int64 { selectedItems.reduce(0) { $0 + $1.size } }
     var hasAccessProblems: Bool { groups.contains(where: \.accessDenied) }
     var isScanning: Bool { if case .scanning = phase { true } else { false } }
+
+    /// Called when a scan starts, and with its results when it finishes. Not called for a cancelled scan's results.
+    var onScanStart: (() -> Void)?
+    var onScanFinish: (([CleanupGroup]) -> Void)?
+
+    /// Duplicate sets where every copy is selected, so none would be left.
+    var setsLosingEveryCopy: Int {
+        groups.filter { group in
+            group.keptItem != nil && group.items.allSatisfy { selection.contains($0.url) }
+        }.count
+    }
 
     /// Size of selected items that will be deleted rather than trashed.
     var permanentSize: Int64 {
@@ -48,19 +64,24 @@ final class CleanupSession {
         groups = []
         selection = []
         phase = .scanning(initialMessage)
+        onScanStart?()
         let scanner = scanner
+        let progress: @Sendable (String) -> Void = { [weak self] message in
+            Task { @MainActor in self?.showProgress(message) }
+        }
         scanTask = Task {
-            let result = await scanner { message in
-                Task { @MainActor [weak self] in
-                    guard let self, self.isScanning else { return }
-                    self.phase = .scanning(message)
-                }
-            }
+            let result = await scanner(progress)
             guard !Task.isCancelled else { return }
             groups = result
             selection = Set(result.flatMap(\.items).filter(\.isSelectedByDefault).map(\.url))
             phase = .ready
+            onScanFinish?(result)
         }
+    }
+
+    private func showProgress(_ message: String) {
+        guard isScanning else { return }
+        phase = .scanning(message)
     }
 
     func cancelScan() {
@@ -71,13 +92,19 @@ final class CleanupSession {
 
     func removeSelected() async {
         let batches = groups.map { group in
-            (group.disposal, group.items.filter { selection.contains($0.url) })
-        }.filter { !$0.1.isEmpty }
+            (group: group, items: group.items.filter { selection.contains($0.url) })
+        }.filter { !$0.items.isEmpty }
         phase = .removing
 
+        let remover = remover, unload = unload
         let report = await Task.detached {
-            let remover = Remover()
-            return batches.reduce(RemovalReport.empty) { $0.merged(with: remover.remove($1.1, disposal: $1.0)) }
+            var report = RemovalReport.empty
+            for (group, chosen) in batches {
+                let (items, refused) = DuplicateFinder.removable(chosen, in: group)
+                report = report.merged(with: refused)
+                    .merged(with: await remover.removeStoppingAgents(items, disposal: group.disposal, unload: unload))
+            }
+            return report
         }.value
 
         groups = []
@@ -89,34 +116,25 @@ final class CleanupSession {
 extension CleanupSession {
     static func junk() -> CleanupSession {
         CleanupSession(initialMessage: "Looking through caches and logs") { progress in
-            let running = await MainActor.run {
-                Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+            let (ids, names) = await MainActor.run {
+                let running = NSWorkspace.shared.runningApplications
+                return (Set(running.compactMap(\.bundleIdentifier)), Set(running.compactMap(\.localizedName)))
             }
             let environment = ScanEnvironment(home: FileManager.default.homeDirectoryForCurrentUser,
-                                              runningBundleIDs: running)
+                                              runningBundleIDs: ids, runningAppNames: names)
             return await JunkScanner(environment: environment).scan(progress: progress)
         }
     }
 
     static func largeFiles() -> CleanupSession {
         CleanupSession(initialMessage: "Walking your folders") { _ in
-            let items = LargeFileFinder.standard().find()
-            guard !items.isEmpty else { return [] }
-            return [CleanupGroup(
-                id: "large-files", title: "Files Larger Than \(ByteFormat.string(LargeFileFinder.defaultMinimumSize))",
-                detail: "Nothing here is selected for you. Check each file before removing it.",
-                disposal: .moveToTrash, items: items)]
+            LargeFileFinder.standard().groups()
         }
     }
 
     static func duplicates(in folder: URL) -> CleanupSession {
         CleanupSession(initialMessage: "Comparing file contents") { _ in
-            DuplicateFinder(roots: [folder]).find().map { set in
-                CleanupGroup(
-                    id: set.id, title: set.files.first?.name ?? "Duplicate",
-                    detail: "\(set.files.count) identical copies. The oldest copy is kept.",
-                    disposal: .moveToTrash, items: set.files)
-            }
+            DuplicateFinder(roots: [folder]).groups()
         }
     }
 }

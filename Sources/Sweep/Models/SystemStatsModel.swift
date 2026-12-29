@@ -17,6 +17,8 @@ final class SystemStatsModel {
     private(set) var cpuInfo = CPUInfo.current()
     private(set) var power: PowerDetails?
     private(set) var batteryHealth: BatteryHealth?
+    /// macOS was asked for the battery condition and gave no answer.
+    private(set) var isBatteryHealthUnavailable = false
     private(set) var disk: DiskDetails?
     private var lastTicks: CPUTicks?
     private var lastRefresh: ContinuousClock.Instant?
@@ -39,7 +41,12 @@ final class SystemStatsModel {
 
     /// The detail pages' loop: everything `sample()` reads, plus per-app usage and device details.
     func sampleDetails() async {
-        if batteryHealth == nil, battery != nil { batteryHealth = await BatteryHealth.current() }
+        refresh()
+        if batteryHealth == nil, battery != nil {
+            isBatteryHealthUnavailable = false
+            batteryHealth = await BatteryHealth.current()
+            isBatteryHealthUnavailable = batteryHealth == nil && !Task.isCancelled
+        }
         while !Task.isCancelled {
             refresh()
             await refreshProcesses()

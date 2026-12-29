@@ -48,6 +48,7 @@ enum Plural {
 }
 
 extension Plural {
+    static func files(_ count: Int) -> String { count == 1 ? "1 new file" : "\(count) new files" }
     static func threats(_ count: Int) -> String { count == 1 ? "1 threat" : "\(count) threats" }
 }
 

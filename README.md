@@ -30,7 +30,7 @@ open --env SWEEP_APPEARANCE=light build/Sweep.app
 ./scripts/test.sh
 ```
 
-The script adds the Swift Testing framework path that Command Line Tools leave out.
+The script works with Xcode and with Command Line Tools. For the latter it adds the Swift Testing framework path that they leave out. The tests that run YARA are skipped when it is not installed. GitHub Actions runs the same script (`.github/workflows/ci.yml`).
 
 ## Malware checks
 
@@ -40,7 +40,7 @@ Install YARA once:
 brew install yara
 ```
 
-Sweep has no signatures of its own. It scans with Apple's XProtect rules, the ones macOS already ships. **Scan for Malware** checks the usual drop and persistence locations. The **real-time file check** watches Downloads, Desktop, both Applications folders, the LaunchAgents and LaunchDaemons folders and `/Users/Shared`, and checks each new file within a few seconds. It cannot stop a file from opening; macOS's own XProtect does that at launch.
+Sweep has no signatures of its own. It scans with Apple's XProtect rules, the ones macOS already ships. **Scan for Malware** checks the usual drop and persistence locations. The **real-time file check** watches Downloads, Desktop, both Applications folders, the LaunchAgents and LaunchDaemons folders and `/Users/Shared`, and checks new and changed files a few seconds after they stop changing. Files over 100 MB, files that keep failing and files dropped in a very large burst are not checked, and the Protection page says so. A detection inside an app removes the whole app. It cannot stop a file from opening; macOS's own XProtect does that at launch.
 
 To test detection without real malware:
 
@@ -65,9 +65,9 @@ The arrow on each card opens its detail page:
 
 ## Permissions
 
-- **Full Disk Access** (System Settings > Privacy & Security) lets Sweep read the Trash, Mail downloads and other protected folders. Without it, those groups show as unreadable and a banner links to the setting.
+- **Full Disk Access** (System Settings > Privacy & Security) lets Sweep read the Trash, Mail downloads and other protected folders. Without it, those groups show as unreadable and a banner links to the setting. A few system folders stay unreadable even with it, and results say when something was not checked.
 - **Desktop, Documents and Downloads**: macOS asks the first time Large Files, Duplicates or Space Lens reads them.
-- **Administrator password**: asked once per maintenance task that needs it. Sweep has no resident root helper.
+- **Administrator password**: asked once per maintenance task that needs it. Sweep has no resident root helper, so it cannot remove apps that were installed for all users by an installer: drag those to the Trash in Finder.
 
 ## Layout
 
@@ -75,6 +75,7 @@ The arrow on each card opens its detail page:
 Sources/SweepCore/   scanners, rules, safety policy, remover (no UI)
 Sources/Sweep/       SwiftUI app: models per module, views, theme
 Tests/SweepCoreTests Swift Testing suites against temporary home folders
+Tests/SweepTests     tests for the app's models
 scripts/             bundle.sh, test.sh
 ```
 

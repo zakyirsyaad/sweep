@@ -15,7 +15,9 @@ public struct OtherApp: Sendable, Hashable {
 /// app's data, which is worse than a missed leftover, so:
 /// - exact bundle-ID matches are preselected;
 /// - helper-style matches (`<id>.helper.plist`) are listed but not preselected;
-/// - anything that also belongs to another installed app is dropped.
+/// - anything that also belongs to another installed app is dropped, which is everything
+///   when a second copy of the same app is installed;
+/// - locations the safety policy protects, such as browser profiles, are never offered.
 public struct LeftoverFinder: Sendable {
     let home: URL
 
@@ -42,6 +44,7 @@ public struct LeftoverFinder: Sendable {
     public func leftovers(bundleID: String, appName: String, otherApps: [OtherApp] = []) -> [CleanupItem] {
         let id = bundleID.lowercased()
         let otherIDs = Set(otherApps.map { $0.bundleID.lowercased() })
+        guard !otherIDs.contains(id) else { return [] }
         var exact = Set<URL>()
         var related = Set<URL>()
 
@@ -72,7 +75,10 @@ public struct LeftoverFinder: Sendable {
         let relatedItems = related.subtracting(exact).map {
             CleanupItem(url: $0, size: SizeCalculator.allocatedSize(of: $0), isSelectedByDefault: false)
         }
-        return (exactItems + relatedItems).sorted { $0.size > $1.size }
+        let policy = SafetyPolicy(home: home, applicationFolders: [])
+        return (exactItems + relatedItems)
+            .filter { (try? policy.validate($0.url)) != nil }
+            .sorted { $0.size > $1.size }
     }
 
     static func isMatchableName(_ name: String) -> Bool {
@@ -116,18 +122,20 @@ public struct LeftoverFinder: Sendable {
     }
 }
 
-/// Removes an app and, only if that worked, its leftovers. Removing support files
-/// for an app that is still installed would break it.
+/// Removes an app and, only if that worked, stops its agents and removes its leftovers.
+/// Doing either for an app that is still installed would break it.
 public struct Uninstaller: Sendable {
     let remover: Remover
+    let unload: AgentUnloader
 
-    public init(remover: Remover = Remover()) {
+    public init(remover: Remover = Remover(), unload: @escaping AgentUnloader = LaunchItemRemover.unload) {
         self.remover = remover
+        self.unload = unload
     }
 
-    public func uninstall(app: CleanupItem, leftovers: [CleanupItem]) -> RemovalReport {
+    public func uninstall(app: CleanupItem, leftovers: [CleanupItem]) async -> RemovalReport {
         let appReport = remover.remove([app], disposal: .moveToTrash)
         guard appReport.failures.isEmpty else { return appReport }
-        return appReport.merged(with: remover.remove(leftovers, disposal: .moveToTrash))
+        return appReport.merged(with: await remover.removeStoppingAgents(leftovers, disposal: .moveToTrash, unload: unload))
     }
 }

@@ -14,6 +14,7 @@ enum ProcessRunner {
     ///   deadlock on a full pipe and the blocking reads never occupy Swift's cooperative thread pool.
     /// - Cancelling the calling task terminates the child.
     /// - Past `timeout`, the child is terminated and the result says `timedOut`.
+    /// - A child that ignores the request to terminate is killed after a short grace period.
     static func run(executable: String, arguments: [String], timeout: Duration? = nil) async throws -> ProcessResult {
         try Task.checkCancellation()
         let process = Process()
@@ -66,6 +67,8 @@ enum ProcessRunner {
 
 /// Serialises launch and termination: `Process.terminate()` raises if the process never launched.
 private final class ProcessControl: @unchecked Sendable {
+    private static let killGracePeriod: TimeInterval = 2
+
     private let lock = NSLock()
     private let process: Process
     private var launched = false
@@ -93,6 +96,14 @@ private final class ProcessControl: @unchecked Sendable {
             guard process.isRunning else { return }
             if timedOut { self.timedOut = true }
             process.terminate()
+            DispatchQueue.global().asyncAfter(deadline: .now() + Self.killGracePeriod) { self.kill() }
+        }
+    }
+
+    private func kill() {
+        lock.withLock {
+            guard process.isRunning else { return }
+            _ = Darwin.kill(process.processIdentifier, SIGKILL)
         }
     }
 }

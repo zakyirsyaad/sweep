@@ -31,19 +31,16 @@ public struct AppCatalog: Sendable {
     public static func standard(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> AppCatalog {
         AppCatalog(folders: [
             URL(fileURLWithPath: "/Applications"),
-            URL(fileURLWithPath: "/Applications/Utilities"),
             home.appendingPathComponent("Applications"),
         ])
     }
 
+    /// Every copy is listed, even when two share a bundle ID: hiding one would make
+    /// its support files look like leftovers of the other.
     public func installedApps() -> [InstalledApp] {
-        let bundles = folders.flatMap { DirectoryListing.children(of: $0).urls }
-            .filter { $0.pathExtension == "app" }
-        var seen = Set<String>()
-        return bundles
+        Set(folders.flatMap { AppBundle.bundles(in: $0) })
             .compactMap(Self.describe)
-            .filter { seen.insert($0.bundleID).inserted }
-            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+            .sorted { ($0.name.lowercased(), $0.url.path) < ($1.name.lowercased(), $1.url.path) }
     }
 
     static func describe(_ url: URL) -> InstalledApp? {

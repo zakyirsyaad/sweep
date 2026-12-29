@@ -109,6 +109,10 @@ private struct ResultsView: View {
 
     private var confirmationMessage: String {
         let permanent = session.permanentSize
+        let sets = session.setsLosingEveryCopy
+        guard sets == 0 else {
+            return "You selected every copy in \(sets == 1 ? "1 set" : "\(sets) sets") of duplicates, so no copy stays where it was. They will move to the Trash. You can put them back from there."
+        }
         guard permanent > 0 else { return "They will move to the Trash. You can put them back from there." }
         return "\(ByteFormat.string(permanent)) already in the Trash will be deleted permanently and cannot be recovered. Everything else moves to the Trash."
     }
@@ -136,7 +140,7 @@ private struct GroupSection: View {
     }
 
     private var itemBindings: [Binding<Bool>] {
-        group.items.map { item in
+        group.bulkSelectableItems.map { item in
             Binding(get: { session.selection.contains(item.url) },
                     set: { isOn in
                         if isOn { session.selection.insert(item.url) } else { session.selection.remove(item.url) }
@@ -145,10 +149,11 @@ private struct GroupSection: View {
     }
 
     /// Toggle(sources:) gives the native mixed state when only some items are selected.
+    /// The copy a duplicate group keeps is left out, so this can never select every copy.
     /// An empty group (unreadable folder) would read as "all on", so it gets a disabled, empty box.
     @ViewBuilder private var groupToggle: some View {
         Group {
-            if group.items.isEmpty {
+            if group.bulkSelectableItems.isEmpty {
                 Toggle(isOn: .constant(false)) { EmptyView() }.disabled(true)
             } else {
                 Toggle(sources: itemBindings, isOn: \.self) { EmptyView() }
@@ -156,7 +161,7 @@ private struct GroupSection: View {
         }
         .toggleStyle(.checkbox)
         .labelsHidden()
-        .accessibilityLabel("Select all in \(group.title)")
+        .accessibilityLabel(group.keptItem == nil ? "Select all in \(group.title)" : "Select all copies of \(group.title) except the oldest")
     }
 
     private var header: some View {
@@ -173,8 +178,10 @@ private struct GroupSection: View {
                     .fixedSize(horizontal: false, vertical: true)
                 if let problem = group.problem {
                     Text(problem).font(.caption).foregroundStyle(Theme.warningText).textSelection(.enabled)
-                } else if group.accessDenied && group.items.isEmpty {
-                    Text("Could not be read without Full Disk Access.").font(.caption).foregroundStyle(Theme.warningText)
+                } else if group.accessDenied {
+                    Text(group.items.isEmpty
+                         ? "Could not be read without Full Disk Access."
+                         : "Part of this could not be read, so sizes may be too low.").font(.caption).foregroundStyle(Theme.warningText)
                 }
             }
             Spacer(minLength: 12)

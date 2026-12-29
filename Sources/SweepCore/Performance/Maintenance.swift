@@ -27,11 +27,6 @@ public struct MaintenanceTask: Identifiable, Hashable, Sendable {
             id: "reindex-spotlight", title: "Reindex Spotlight",
             detail: "Rebuilds the search index for the startup disk. Searches are incomplete until indexing finishes.",
             command: "/usr/bin/mdutil -E /", needsAdministrator: true),
-        MaintenanceTask(
-            id: "rebuild-launch-services", title: "Rebuild Launch Services",
-            detail: "Fixes duplicate entries in the Open With menu and apps opening the wrong file types.",
-            command: "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -kill -r -domain local -domain system -domain user",
-            needsAdministrator: false),
     ]
 }
 

@@ -42,6 +42,7 @@ struct SpaceLensView: View {
             if let report = model.lastReport, report.removedCount > 0 || !report.failures.isEmpty {
                 VStack(alignment: .leading) {
                     Text(RemovalSummary.headline(report) + ".").foregroundStyle(Theme.reclaimText)
+                    StillRunningNote(agents: report.stillRunning)
                     if !report.failures.isEmpty { FailureList(failures: report.failures) }
                 }
                 .padding(.horizontal, 20).frame(maxWidth: .infinity, alignment: .leading)
@@ -83,7 +84,12 @@ struct SpaceLensView: View {
                 Image(systemName: node.isDirectory ? "folder" : "doc")
                     .foregroundStyle(.secondary).frame(width: 18).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(node.name).lineLimit(1).truncationMode(.middle)
+                    HStack(spacing: 6) {
+                        Text(node.name).lineLimit(1).truncationMode(.middle)
+                        if node.isIncomplete {
+                            Text("Partly unreadable, real size is larger").font(.caption).foregroundStyle(Theme.warningText)
+                        }
+                    }
                     GeometryReader { proxy in
                         Capsule().fill(.secondary.opacity(0.45))
                             .frame(width: max(2, proxy.size.width * CGFloat(Double(node.size) / Double(largest))))

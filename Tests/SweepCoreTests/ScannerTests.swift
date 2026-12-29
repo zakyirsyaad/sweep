@@ -78,7 +78,7 @@ struct FileFinderTests {
         try home.file("Downloads/report (1).pdf", bytes: 200_000, fill: 7)
         try home.file("Downloads/same-size-different.pdf", bytes: 200_000, fill: 9)
 
-        let sets = DuplicateFinder(roots: [home.url.appendingPathComponent("Downloads")]).find()
+        let sets = DuplicateFinder(roots: [home.url.appendingPathComponent("Downloads")]).find().sets
 
         let set = try #require(sets.first)
         #expect(sets.count == 1)
@@ -92,7 +92,7 @@ struct FileFinderTests {
         try home.file("Movies/big.mov", bytes: 300_000)
         try home.file("Movies/small.mov", bytes: 1_000)
 
-        let found = LargeFileFinder(roots: [home.url.appendingPathComponent("Movies")], minimumSize: 200_000).find()
+        let found = LargeFileFinder(roots: [home.url.appendingPathComponent("Movies")], minimumSize: 200_000).find().items
 
         #expect(found.map(\.name) == ["big.mov"])
         #expect(found.allSatisfy { !$0.isSelectedByDefault })

@@ -91,11 +91,18 @@ enum HealthCheck {
     static let lowBatteryPercent = 20
 
     @MainActor
-    static func issues(app: AppModel) -> [String] {
+    static func protectionIssues(_ realtime: RealtimeMonitorModel) -> [String] {
         var issues: [String] = []
-        if !app.realtime.detections.isEmpty { issues.append("Malware found") }
-        if app.realtime.state == .off { issues.append("Real-time check is off") }
-        if case .unavailable = app.realtime.state { issues.append("Real-time check is not working") }
+        if !realtime.detections.isEmpty { issues.append("Malware found") }
+        if !realtime.stillRunning.isEmpty { issues.append("A removed program may still be running") }
+        if realtime.state == .off { issues.append("Real-time check is off") }
+        if case .unavailable = realtime.state { issues.append("Real-time check is not working") }
+        return issues
+    }
+
+    @MainActor
+    static func issues(app: AppModel) -> [String] {
+        var issues = protectionIssues(app.realtime)
         if let disk = app.disk, Double(disk.available) < Double(disk.total) * lowDiskFraction {
             issues.append("Less than 10% disk space free")
         }
@@ -171,7 +178,7 @@ private struct ProtectionCard: View {
                     .toggleStyle(.switch).controlSize(.mini).labelsHidden()
             }
             Text(statusLine).font(.callout)
-                .foregroundStyle(app.realtime.state == .watching && app.realtime.detections.isEmpty
+                .foregroundStyle(app.realtime.state == .watching && app.realtime.detections.isEmpty && app.realtime.stillRunning.isEmpty
                                  ? AnyShapeStyle(.secondary) : AnyShapeStyle(Theme.warningText))
                 .fixedSize(horizontal: false, vertical: true)
             if let last = app.realtime.lastChecked {
@@ -191,6 +198,7 @@ private struct ProtectionCard: View {
 
     private var statusLine: String {
         if !app.realtime.detections.isEmpty { return "\(Plural.threats(app.realtime.detections.count)) found in new files." }
+        if let warning = RemovalSummary.stillRunning(app.realtime.stillRunning) { return warning }
         switch app.realtime.state {
         case .watching: return "Real-time file check is on: new files in \(app.realtime.watchedFolderCount) folders are checked."
         case .off: return "Real-time file check is off."
@@ -268,15 +276,22 @@ private struct MemoryCard: View {
                 ProgressView().controlSize(.mini)
                 Text("Freeing memory").font(.caption).foregroundStyle(.secondary)
             }
-        case .succeeded:
-            Text("Inactive memory freed").font(.caption).foregroundStyle(Theme.reclaimText)
+        case .succeeded(let date):
+            Text("Memory freed at \(date.formatted(date: .omitted, time: .shortened))")
+                .font(.caption).foregroundStyle(Theme.reclaimText)
+            purgeButton(task)
         case .failed(let message):
             Text(message).font(.caption).foregroundStyle(Theme.warningText).lineLimit(2)
+            purgeButton(task)
         case .idle:
-            Button("Free Up") { Task { await app.maintenance.run(task) } }
-                .buttonStyle(.link)
-                .help("Runs purge, which asks for your administrator password.")
+            purgeButton(task)
         }
+    }
+
+    private func purgeButton(_ task: MaintenanceTask) -> some View {
+        Button("Free Up") { Task { await app.maintenance.run(task) } }
+            .buttonStyle(.link)
+            .help("Runs purge, which asks for your administrator password.")
     }
 }
 

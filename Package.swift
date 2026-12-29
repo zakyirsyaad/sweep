@@ -12,5 +12,6 @@ let package = Package(
         .target(name: "SweepCore"),
         .executableTarget(name: "Sweep", dependencies: ["SweepCore"]),
         .testTarget(name: "SweepCoreTests", dependencies: ["SweepCore"]),
+        .testTarget(name: "SweepTests", dependencies: ["Sweep", "SweepCore"]),
     ]
 )

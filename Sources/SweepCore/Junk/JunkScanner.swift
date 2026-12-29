@@ -35,13 +35,13 @@ public struct JunkScanner: Sendable {
     static func scan(_ rule: JunkRule, environment: ScanEnvironment) -> CleanupGroup? {
         guard !Task.isCancelled else { return nil }
         let candidates = rule.candidates(in: environment)
-        let items = candidates.urls
-            .map { CleanupItem(url: $0, size: SizeCalculator.allocatedSize(of: $0),
-                               isSelectedByDefault: rule.selectedByDefault) }
+        let measured = candidates.urls.map { (url: $0, size: SizeCalculator.measure($0)) }
+        let items = measured
+            .map { CleanupItem(url: $0.url, size: $0.size.bytes, isSelectedByDefault: rule.selectedByDefault) }
             .filter { $0.size > 0 }
             .sorted { $0.size > $1.size }
         return CleanupGroup(id: rule.id, title: rule.title, detail: rule.detail,
                             disposal: rule.disposal, items: items,
-                            accessDenied: candidates.accessDenied)
+                            accessDenied: candidates.accessDenied || measured.contains(where: \.size.isIncomplete))
     }
 }

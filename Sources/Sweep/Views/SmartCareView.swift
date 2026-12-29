@@ -24,13 +24,13 @@ struct SmartCareView: View {
             CompletionState(report: report, againTitle: "Run Smart Care Again") { run() }
                 .onAppear { app.refreshDisk() }
         case .ready:
-            summary
+            // Runs here, not in `run()`: the junk scan can also be started from System Junk or the menu bar.
+            summary.task { await app.launchItems.load() }
         }
     }
 
     private func run() {
         junk.scan()
-        Task { await app.launchItems.load() }
     }
 
     private var summary: some View {
@@ -66,11 +66,9 @@ struct SmartCareView: View {
                         detail: "\(Plural.items(junk.selectedItems.count)) selected across \(junk.groups.count) categories",
                         value: ByteFormat.string(junk.selectedSize), module: .systemJunk)
                 Divider()
-                finding(title: "Broken Background Items",
-                        detail: app.launchItems.brokenCount == 0
-                            ? "Every launch agent points at a program that exists"
-                            : "Point at programs that no longer exist. Review them before removing.",
-                        value: "\(app.launchItems.brokenCount)", module: .launchItems)
+                let background = SmartCareText.backgroundItems(brokenCount: app.launchItems.checkedBrokenCount)
+                finding(title: "Broken Background Items", detail: background.detail, value: background.value,
+                        module: .launchItems)
             }
             .frame(maxWidth: 620)
 
@@ -99,5 +97,16 @@ struct SmartCareView: View {
                 .accessibilityLabel("Review \(title)")
         }
         .padding(.vertical, 12)
+    }
+}
+
+enum SmartCareText {
+    /// `brokenCount` is nil until the background items have been read.
+    static func backgroundItems(brokenCount: Int?) -> (detail: String, value: String) {
+        switch brokenCount {
+        case nil: ("Checking background items", "")
+        case 0: ("Every launch agent and daemon points at a program that exists", "0")
+        case let count?: ("Point at programs that no longer exist. Review them before removing.", "\(count)")
+        }
     }
 }

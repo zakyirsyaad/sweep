@@ -72,14 +72,21 @@ private struct PurgeButton: View {
         case .running:
             HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Freeing inactive memory") }
                 .font(.callout).foregroundStyle(.secondary)
-        case .succeeded:
-            Text("Inactive memory freed.").font(.callout).foregroundStyle(Theme.reclaimText)
+        case .succeeded(let date):
+            Text("Inactive memory freed at \(date.formatted(date: .omitted, time: .shortened)).")
+                .font(.callout).foregroundStyle(Theme.reclaimText)
+            runButton
         case .failed(let message):
             Text(message).font(.callout).foregroundStyle(Theme.warningText)
+            runButton
         case .idle:
-            Button("Free Up Inactive Memory") { Task { await maintenance.run(task) } }
-                .help("Runs purge, which asks for your administrator password.")
+            runButton
         }
+    }
+
+    private var runButton: some View {
+        Button("Free Up Inactive Memory") { Task { await maintenance.run(task) } }
+            .help("Runs purge, which asks for your administrator password.")
     }
 }
 
@@ -113,7 +120,7 @@ struct CPUDetail: View {
                          detail: "Threads waiting for a core over 1, 5 and 15 minutes. Above \(info.logicalCores), work is queueing.")
             }
             StatTile(title: "Cores", value: "\(info.logicalCores)", detail: CoreText.text(info))
-            StatTile(title: "Uptime", value: Uptime.string(info.uptime), detail: "Time since the Mac last started.")
+            StatTile(title: "Uptime", value: Uptime.string(info.uptime), detail: "Time since the Mac last started, sleep included.")
             TopConsumers(stats: app.stats, apps: app.stats.topByCPU,
                          metric: { $0.cpuPercent.map { String(format: "%.1f%%", $0) } ?? "" },
                          emptyText: "Measuring. CPU use per app appears after two samples.")
@@ -163,6 +170,8 @@ struct BatteryDetail: View {
                              detail: health.maximumCapacityPercent.map {
                                  "Maximum capacity is \($0)% of what the battery held when new."
                              } ?? "Maximum capacity is not reported.")
+                } else if app.stats.isBatteryHealthUnavailable {
+                    Text("macOS did not report the battery condition.").font(.callout).foregroundStyle(.secondary)
                 } else {
                     Text("Reading battery condition").font(.callout).foregroundStyle(.secondary)
                 }
