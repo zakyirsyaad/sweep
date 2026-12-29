@@ -153,6 +153,11 @@ struct DroppedEventTests {
         #expect(targets(home.url.path + "/B") == [watched[1]])
         #expect(targets(watched[0]) == [watched[0]])
         #expect(targets(watched[0] + "/sub") == [watched[0] + "/sub"])
+        // Files in such folders are scanned on ordinary events, so they must not be lost here.
+        for name in [".hidden", "x.download"] {
+            let folder = try home.folder("A/\(name)").path
+            #expect(targets(folder) == [folder])
+        }
     }
 }
 
