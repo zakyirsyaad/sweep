@@ -95,11 +95,64 @@ struct PolicyReviewTests {
         #expect(throws: Never.self) { try policy.validate(home.url.appendingPathComponent("Downloads/Evil.app")) }
     }
 
+    @Test("a name that starts with a combining character is still inside its folder")
+    func combiningNames() throws {
+        let home = try TempHome()
+        let policy = SafetyPolicy(home: home.url, applicationFolders: [home.url.appendingPathComponent("Applications")])
+        for path in [".ssh/\u{301}id", "Library/Keychains/\u{200D}x/y", "Pictures/P.photoslibrary/\u{301}db"] {
+            let file = try home.file(path)
+            #expect(throws: SafetyViolation.self) { try policy.validate(file) }
+        }
+        let ordinary = try home.file("Downloads/\u{301}x")
+        #expect(throws: Never.self) { try policy.validate(ordinary) }
+    }
+
+    @Test("both Unicode forms of an accented folder name are the same folder")
+    func unicodeForms() {
+        #expect(PathContainment.isInside("/Users/jos\u{E9}/a", folder: "/Users/jose\u{301}"))
+        #expect(!PathContainment.isInside("/Users/joseph", folder: "/Users/jose"))
+        #expect(PathContainment.isInside("/a", folder: "/"))
+        #expect(!PathContainment.isInside("/a", folder: "/a"))
+    }
+
+    @Test("a cancelled look through a folder counts as not looked through")
+    func cancelledWalk() async throws {
+        let home = try TempHome()
+        for index in 0..<2100 { try home.file("Big/\(index)", bytes: 1) }
+        let policy = SafetyPolicy(home: home.url, applicationFolders: [])
+        let folder = home.url.appendingPathComponent("Big")
+        try policy.validate(folder)
+        let task = Task {
+            while !Task.isCancelled { await Task.yield() }
+            try policy.validate(folder)
+        }
+        task.cancel()
+        await #expect(throws: SafetyViolation.self) { try await task.value }
+    }
+
     @Test("a data folder whose name ends in .app is not treated as an app")
     func dataFolderNamedApp() throws {
         let home = try TempHome()
         let file = try home.file("Library/Application Support/com.vendor.app/cache/bad.bin")
         #expect(AppBundle.removalTarget(for: file) == file)
+    }
+}
+
+@Suite("Review: dropped file events")
+struct DroppedEventTests {
+    @Test("an event for a parent of the watched folders only queues those folders")
+    func rescanTargets() throws {
+        let home = try TempHome()
+        let watched = try ["A", "B/C"].map { try home.folder($0).path }
+        try home.file("A/sub/x")
+        func targets(_ path: String) -> [String] {
+            FileMonitor.rescanTargets(at: path, watching: watched + [home.url.path + "/Missing"]).map(\.path)
+        }
+        #expect(targets("/") == watched)
+        #expect(targets(home.url.path) == watched)
+        #expect(targets(home.url.path + "/B") == [watched[1]])
+        #expect(targets(watched[0]) == [watched[0]])
+        #expect(targets(watched[0] + "/sub") == [watched[0] + "/sub"])
     }
 }
 

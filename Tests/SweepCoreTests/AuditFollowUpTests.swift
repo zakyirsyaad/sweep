@@ -24,6 +24,68 @@ struct YaraFailureTests {
         #expect(groups.first?.problem?.contains("Could not scan") == true)
     }
 
+    @Test("rules that stop loading during the re-check leave the file unchecked and keep the other matches")
+    func rulesBreakDuringRecheck() async throws {
+        let home = try TempHome()
+        let good = try home.file("Drop/good.bin"), bad = try home.file("Drop/worse.bin")
+        let flag = home.url.appendingPathComponent("broken").path
+        // The folder scan names both files. Scanning worse.bin alone makes the rules fail, then and in the probe after it.
+        let engine = try engine("""
+            for last; do :; done
+            case "$last" in
+              */Drop) echo "Rule_A \(good.path)"; echo "Rule_A \(bad.path)";;
+              */good.bin) echo "Rule_A $last";;
+              */worse.bin) touch "\(flag)"; echo "rules.yar(1): error: broken" >&2; exit 1;;
+              *) if [ -e "\(flag)" ]; then rm "\(flag)"; echo "rules.yar(1): error: broken" >&2; exit 1; fi;;
+            esac
+            """, in: home)
+        let result = try await engine.scan(good.deletingLastPathComponent())
+        #expect(result.matches.map(\.url.lastPathComponent) == ["good.bin"])
+        #expect(result.unreadable.map(\.lastPathComponent) == ["worse.bin"])
+
+        try? FileManager.default.removeItem(atPath: flag)
+        let later = try home.folder("Later")
+        for locations in [[good.deletingLastPathComponent()], [good.deletingLastPathComponent(), later]] {
+            let groups = await MalwareScanner(engine: engine, locations: locations,
+                                              launchItems: LaunchItemScanner(folders: [])).scan()
+            #expect(groups.flatMap(\.items).map(\.url.lastPathComponent) == ["good.bin"])
+            #expect(!MalwareScanner.scannedEveryLocation(groups))
+            #expect(groups.contains { $0.problem?.contains("Later") == true } == (locations.count == 2))
+            #expect(!groups.contains { $0.problem?.contains("nothing was scanned") == true })
+        }
+    }
+
+    @Test("a match whose folder is locked before the re-check is reported as unchecked")
+    func lockedBeforeRecheck() async throws {
+        let home = try TempHome()
+        let evil = try home.file("Drop/sub/evil")
+        let folder = evil.deletingLastPathComponent().path
+        let engine = try engine("echo \"Rule_A \(evil.path)\"; chmod 000 \"\(folder)\"", in: home)
+        defer { chmod(folder, 0o755) }
+        let result = try await engine.scan(home.url.appendingPathComponent("Drop"))
+        #expect(result.matches.isEmpty)
+        #expect(result.unreadable.contains(evil))
+    }
+
+    @Test("a location that is a symbolic link is reported as not scanned")
+    func linkedLocation() async throws {
+        let home = try TempHome()
+        try home.file("Elsewhere/x")
+        let link = home.url.appendingPathComponent("Downloads")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: home.url.appendingPathComponent("Elsewhere"))
+        let groups = await MalwareScanner(engine: try engine("exit 0", in: home), locations: [link],
+                                          launchItems: LaunchItemScanner(folders: [])).scan()
+        #expect(!MalwareScanner.scannedEveryLocation(groups))
+    }
+
+    @Test("a name that starts with a combining character does not hide a match", arguments: ["\u{301}evil", "\u{FE0F}vs", "\u{200D}zwj"])
+    func combiningName(name: String) async throws {
+        let home = try TempHome()
+        let evil = try home.file("Drop/\(name)")
+        let engine = try engine("echo \"Rule_A \(evil.path)\"", in: home)
+        #expect(try await engine.scan(evil.deletingLastPathComponent()).matches.count == 1)
+    }
+
     @Test("a file YARA could not open is reported")
     func unreadableFile() async throws {
         let home = try TempHome()
@@ -133,6 +195,19 @@ struct ScanQueueLimitTests {
         let queue = RealtimeScanQueue(quietPeriod: .zero)
         await queue.enqueue([files[0], folder] + files, at: base)
         #expect(await queue.takeReady(at: base).map(\.path) == [folder.path])
+    }
+
+    @Test("a file in a folder that was locked is handed out, a deleted one is not")
+    func lockedParent() async throws {
+        let home = try TempHome()
+        let file = try home.file("locked/a.bin"), deleted = try home.file("b.bin")
+        let queue = RealtimeScanQueue(quietPeriod: .zero)
+        await queue.enqueue([file, deleted], at: base)
+        try FileManager.default.removeItem(at: deleted)
+        let folder = file.deletingLastPathComponent().path
+        chmod(folder, 0)
+        defer { chmod(folder, 0o755) }
+        #expect(await queue.takeReady(at: base) == [file])
     }
 
     @Test("the memory of scanned files is bounded")
@@ -254,6 +329,7 @@ struct AppRemovalTests {
             unload: { url in
                 #expect(!FileManager.default.fileExists(atPath: app.path))
                 await log.add(url)
+                return true
             })
 
         let report = await uninstaller.uninstall(app: CleanupItem(url: app, size: 5), leftovers: [CleanupItem(url: agent, size: 1)])
@@ -264,12 +340,29 @@ struct AppRemovalTests {
         if !appCanBeRemoved { #expect(report.failures.first?.reason.contains("administrator password") == true) }
     }
 
+    @Test("an agent that was stopped but could not be trashed says so", arguments: [true, false])
+    func stoppedButKept(wasStopped: Bool) async throws {
+        let home = try TempHome()
+        let agent = try home.file("Library/LaunchAgents/x.plist"), other = try home.file("Downloads/y")
+        let remover = Remover(policy: SafetyPolicy(home: home.url, applicationFolders: [])) { _ in
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        let report = await remover.removeStoppingAgents(
+            [agent, other].map { CleanupItem(url: $0, size: 1) }, disposal: .moveToTrash, unload: { _ in wasStopped })
+        #expect(report.failures.map { $0.reason.contains("next login") } == [wasStopped, false])
+
+        try FileManager.default.removeItem(at: agent)
+        let gone = await remover.removeStoppingAgents(
+            [CleanupItem(url: agent, size: 1)], disposal: .moveToTrash, unload: { _ in true })
+        #expect(gone.failures.map { $0.reason.contains("next login") } == [false])
+    }
+
     @Test("an agent the policy refuses is not stopped")
     func refusedAgent() async throws {
         let home = try TempHome(), log = Log()
         let outside = URL(fileURLWithPath: "/Library/LaunchAgents/x.plist")
         let report = try await remover(home).removeStoppingAgents(
-            [CleanupItem(url: outside, size: 1)], disposal: .moveToTrash, unload: { await log.add($0) })
+            [CleanupItem(url: outside, size: 1)], disposal: .moveToTrash, unload: { await log.add($0); return true })
         #expect(report.failures.count == 1)
         #expect(await log.stopped.isEmpty)
     }

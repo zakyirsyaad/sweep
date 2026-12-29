@@ -119,26 +119,29 @@ public struct SafetyPolicy: Sendable {
     private func validateLocation(_ url: URL) throws {
         let path = Self.canonical(url)
 
-        if protectedExact.contains(where: { $0 == path || $0.hasPrefix(path + "/") }) { throw SafetyViolation.protectedLocation(url.path) }
+        if protectedExact.contains(where: { $0 == path || PathContainment.isInside($0, folder: path) }) {
+            throw SafetyViolation.protectedLocation(url.path)
+        }
         if forbiddenSubtrees.contains(where: { $0.isTouched(byRemoving: path) }) {
             throw SafetyViolation.protectedLocation(url.path)
         }
         if isApplicationBundle(path) { return }
-        if path.hasPrefix(homeRoot + "/") { return }
-        if extraRoots.contains(where: { path.hasPrefix($0 + "/") }) { return }
+        if PathContainment.isInside(path, folder: homeRoot) { return }
+        if extraRoots.contains(where: { PathContainment.isInside(path, folder: $0) }) { return }
         throw SafetyViolation.outsideAllowedRoots(url.path)
     }
 
-    /// Permanent deletion is only for items already inside the user's Trash.
+    /// Permanent deletion is only for items already inside the user's Trash. Personal libraries there are
+    /// allowed, alone or in a folder: the user put them there, and the Trash is never preselected.
     public func validatePermanentDeletion(_ url: URL) throws {
         try validateLocation(url)
-        guard Self.canonical(url).hasPrefix(trashRoot + "/") else {
+        guard PathContainment.isInside(Self.canonical(url), folder: trashRoot) else {
             throw SafetyViolation.permanentDeletionOutsideTrash(url.path)
         }
     }
 
     private static func isInsidePersonalLibrary(_ path: String) -> Bool {
-        path.split(separator: "/").contains { isPersonalLibraryName(String($0)) }
+        PathContainment.components(of: path).contains(where: isPersonalLibraryName)
     }
 
     private static func isPersonalLibraryName(_ name: String) -> Bool {
@@ -154,7 +157,12 @@ public struct SafetyPolicy: Sendable {
             at: url, includingPropertiesForKeys: [], options: [], errorHandler: log.record) else {
             throw SafetyViolation.uncheckedContents(url.path)
         }
+        var visited = 0
         while let child = enumerator.nextObject() as? URL {
+            visited += 1
+            if visited % FolderAccess.cancellationCheckInterval == 0, Task.isCancelled {
+                throw SafetyViolation.uncheckedContents(url.path)
+            }
             if isPersonalLibraryName(child.lastPathComponent) { throw SafetyViolation.protectedLocation(child.path) }
         }
         if !log.unreadable.isEmpty { throw SafetyViolation.uncheckedContents(url.path) }
@@ -165,8 +173,9 @@ public struct SafetyPolicy: Sendable {
     private func isApplicationBundle(_ path: String) -> Bool {
         guard path.hasSuffix(".app") else { return false }
         return applicationRoots.contains { root in
-            guard path.hasPrefix(root + "/") else { return false }
-            let components = path.dropFirst(root.count + 1).split(separator: "/")
+            guard PathContainment.isInside(path, folder: root) else { return false }
+            let components = PathContainment.components(of: path)
+                .dropFirst(PathContainment.components(of: root).count)
             return !components.dropLast().contains { $0.hasSuffix(".app") }
         }
     }
@@ -200,7 +209,7 @@ public struct SafetyPolicy: Sendable {
 private extension SafetyPolicy.ForbiddenSubtree {
     /// True for the location itself, anything in it, and any folder that currently holds it.
     func isTouched(byRemoving path: String) -> Bool {
-        if path == canonicalPath || path.hasPrefix(canonicalPath + "/") { return true }
-        return canonicalPath.hasPrefix(path + "/") && FileManager.default.fileExists(atPath: url.path)
+        if path == canonicalPath || PathContainment.isInside(path, folder: canonicalPath) { return true }
+        return PathContainment.isInside(canonicalPath, folder: path) && FileManager.default.fileExists(atPath: url.path)
     }
 }

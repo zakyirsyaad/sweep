@@ -20,8 +20,15 @@ final class AccessLog {
     }
 }
 
-enum FolderAccess {
-    private static let cancellationCheckInterval = 2048
+public enum FolderAccess {
+    /// True only when the item no longer exists. An item in a locked folder is not gone, although
+    /// `FileManager.fileExists` says so.
+    public static func isGone(_ url: URL) -> Bool {
+        var info = stat()
+        return lstat(url.path, &info) != 0 && [ENOENT, ENOTDIR].contains(errno)
+    }
+
+    static let cancellationCheckInterval = 2048
 
     struct Survey: Sendable {
         /// Folders whose contents could not be listed.

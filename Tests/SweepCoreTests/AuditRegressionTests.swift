@@ -49,6 +49,8 @@ struct AuditPolicyTests {
     func photoLibraryInTrash() throws {
         try home.file(".Trash/Old.photoslibrary/database/db")
         try policy.validatePermanentDeletion(home.url.appendingPathComponent(".Trash/Old.photoslibrary"))
+        try home.file(".Trash/Folder/My.photoslibrary/database/db")
+        try policy.validatePermanentDeletion(home.url.appendingPathComponent(".Trash/Folder"))
     }
 
     @Test("every location the junk rules list stays removable")

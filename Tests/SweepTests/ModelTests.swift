@@ -74,6 +74,7 @@ struct CleanupSessionTests {
         let session = CleanupSession(initialMessage: "", remover: home.remover, unload: { url in
             #expect(FileManager.default.fileExists(atPath: url.path))
             await stopped.add(url)
+            return true
         }, scanner: { _ in
             [CleanupGroup(id: "g", title: "", detail: "", disposal: .moveToTrash,
                           items: [CleanupItem(url: agent, size: 1), CleanupItem(url: other, size: 1)])]
@@ -99,7 +100,7 @@ struct DuplicateRemovalTests {
         let original = try home.file("D/a.txt", contents)
         _ = try home.file("D/b.txt", contents)
         let folder = original.deletingLastPathComponent()
-        let session = CleanupSession(initialMessage: "", remover: home.remover, unload: { _ in }) { _ in
+        let session = CleanupSession(initialMessage: "", remover: home.remover, unload: { _ in true }) { _ in
             DuplicateFinder(roots: [folder]).groups()
         }
         session.scan()
@@ -162,6 +163,56 @@ struct RealtimeMonitorModelTests {
         await model.check(small, engine: engine)
         #expect(model.lastChecked == small && model.checkedCount == 1)
         #expect(model.unchecked.map(\.url) == [big])
+    }
+
+    @Test("a file in a folder that was locked is listed as unchecked")
+    func lockedParent() async throws {
+        let home = try ModelHome()
+        let engine = try home.engine(script: "exit 0")
+        let model = RealtimeMonitorModel(engine: engine, folders: [], defaults: isolatedDefaults(enabled: false))
+        let file = try home.file("locked/a.bin")
+        let folder = file.deletingLastPathComponent().path
+        chmod(folder, 0)
+        defer { chmod(folder, 0o755) }
+        await model.check(file, engine: engine)
+        #expect(model.unchecked.map(\.url) == [file] && model.checkedCount == 0)
+    }
+
+    @Test("a detection that could not be removed because its folder is locked stays listed")
+    func lockedDetection() async throws {
+        let home = try ModelHome()
+        let engine = try home.engine(script: "for last; do :; done; echo \"Rule_A $last\"")
+        let model = RealtimeMonitorModel(engine: engine, folders: [], defaults: isolatedDefaults(enabled: false),
+                                         remover: home.remover, unload: { _ in true })
+        let file = try home.file("Downloads/locked/evil")
+        await model.check(file, engine: engine)
+        let detection = try #require(model.detections.first)
+        let folder = file.deletingLastPathComponent().path
+        chmod(folder, 0)
+        defer { chmod(folder, 0o755) }
+        await model.trash(detection)
+        #expect(model.detections.count == 1)
+        #expect(model.removalErrors[detection.id] != nil)
+    }
+
+    @Test("rules that break while a folder is re-checked keep its match and stop the real-time check")
+    func rulesBreakInFolder() async throws {
+        let home = try ModelHome()
+        let good = try home.file("Drop/good.bin"), bad = try home.file("Drop/worse.bin")
+        let flag = good.deletingLastPathComponent().path + "-broken"
+        let engine = try home.engine(script: """
+            for last; do :; done
+            case "$last" in
+              */Drop) echo "Rule_A \(good.path)"; echo "Rule_A \(bad.path)";;
+              */good.bin) echo "Rule_A $last";;
+              */worse.bin) touch "\(flag)"; echo "rules.yar(1): error: broken" >&2; exit 1;;
+              *) if [ -e "\(flag)" ]; then echo "rules.yar(1): error: broken" >&2; exit 1; fi;;
+            esac
+            """)
+        let model = RealtimeMonitorModel(engine: engine, folders: [], defaults: isolatedDefaults(enabled: false))
+        await model.check(good.deletingLastPathComponent(), engine: engine)
+        #expect(model.checkedCount == 0)
+        guard case .unavailable = model.state else { Issue.record("still \(model.state)"); return }
     }
 
     @Test("files inside a folder that are too large to scan are reported")

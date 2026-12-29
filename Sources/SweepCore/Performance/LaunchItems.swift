@@ -105,19 +105,29 @@ public struct LaunchItemScanner: Sendable {
     }
 }
 
-public typealias AgentUnloader = @Sendable (URL) async -> Void
+/// Returns whether a running agent was stopped.
+public typealias AgentUnloader = @Sendable (URL) async -> Bool
 
 extension Remover {
     /// `remove`, but first stops any of the user's launch agents among the items. Trashing only the
     /// plist would leave the program running until the next login. Items the policy refuses are not stopped.
     public func removeStoppingAgents(_ items: [CleanupItem], disposal: Disposal,
                                      unload: AgentUnloader = LaunchItemRemover.unload) async -> RemovalReport {
+        var stopped = Set<URL>()
         if disposal == .moveToTrash {
             for item in items where policy.isUserLaunchAgent(item.url) && (try? policy.validate(item.url)) != nil {
-                await unload(item.url)
+                // Before trashing, because launchctl needs the file to find the agent.
+                if await unload(item.url) { stopped.insert(item.url) }
             }
         }
-        return remove(items, disposal: disposal)
+        let report = remove(items, disposal: disposal)
+        let failures = report.failures.map { failure in
+            guard stopped.contains(failure.url), !FolderAccess.isGone(failure.url) else { return failure }
+            return RemovalFailure(url: failure.url, reason: failure.reason
+                + " The agent was stopped, but it can start again at your next login.")
+        }
+        return RemovalReport(freedBytes: report.freedBytes, trashedBytes: report.trashedBytes,
+                             removedCount: report.removedCount, failures: failures)
     }
 }
 
@@ -133,9 +143,10 @@ public enum LaunchItemRemover {
 
     /// Stops a user agent so it does not keep running from a plist that is about to be trashed.
     /// Fails harmlessly when the agent is not loaded.
-    public static func unload(_ plistURL: URL) async {
-        _ = try? await ProcessRunner.run(executable: "/bin/launchctl",
-                                         arguments: ["bootout", "gui/\(getuid())", plistURL.path])
+    public static func unload(_ plistURL: URL) async -> Bool {
+        let result = try? await ProcessRunner.run(executable: "/bin/launchctl",
+                                                  arguments: ["bootout", "gui/\(getuid())", plistURL.path])
+        return result?.status == 0
     }
 
     private static func failure(_ url: URL, _ reason: String) -> RemovalReport {

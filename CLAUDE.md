@@ -40,7 +40,7 @@ YARA (`brew install yara`) is needed for malware scanning. Without it, the tests
 Scanners only suggest. `Remover` runs `SafetyPolicy` on every item before touching it, so a scanner bug cannot reach protected data. Never remove user files with `FileManager` directly.
 
 - Scanners look in more places than the policy allows removal from. For example, `MalwareScanner` covers `/private/tmp` and `/Library`, where removal is refused and reported as a `RemovalFailure`.
-- `SafetyPolicy` compares lowercased paths with parent symlinks resolved. Anything added to its lists needs the same treatment.
+- `SafetyPolicy` compares lowercased paths with parent symlinks resolved. Anything added to its lists needs the same treatment. Test whether a path is inside a folder with `PathContainment`, not `hasPrefix`, which misses names that start with a combining character.
 - `Disposal.deletePermanently` is only valid inside `~/.Trash`. Everything else is moved to the Trash.
 - `RemovalReport` keeps `freedBytes` and `trashedBytes` separate. The UI must not claim that trashed bytes were freed.
 - `Uninstaller` removes leftovers only after the app itself was removed.

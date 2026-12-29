@@ -184,8 +184,9 @@ final class RealtimeMonitorModel {
     func check(_ url: URL, engine: YaraEngine) async {
         do {
             let result = try await engine.scan(url)
-            await queue.markScanned([url])
             for match in result.matches { await record(match) }
+            if let failure = result.rulesFailure { throw YaraError.rulesFailed(failure) }
+            await queue.markScanned([url])
             if let reason = result.skippedReason {
                 noteUnchecked(url, reason)
             } else if !result.unreadable.isEmpty {
@@ -226,13 +227,13 @@ final class RealtimeMonitorModel {
 
     /// A file deleted before its check, such as a temporary file, needs no warning.
     private func noteUnchecked(_ url: URL, _ reason: String) {
-        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        guard !FolderAccess.isGone(url) else { return }
         let others = unchecked.filter { $0.url != url }
         unchecked = [UncheckedFile(url: url, reason: reason)] + others.prefix(Self.maximumUncheckedListed - 1)
     }
 
     private func forgetMissingFiles() {
-        unchecked.removeAll { !FileManager.default.fileExists(atPath: $0.url.path) }
+        unchecked.removeAll { FolderAccess.isGone($0.url) }
     }
 
     func trash(_ detection: Detection) async {
@@ -242,8 +243,9 @@ final class RealtimeMonitorModel {
             let item = CleanupItem(url: target, size: SizeCalculator.allocatedSize(of: target))
             return await remover.removeStoppingAgents([item], disposal: .moveToTrash, unload: unload)
         }.value
-        if let failure = report.failures.first, FileManager.default.fileExists(atPath: target.path) {
-            removalErrors[detection.id] = failure.reason
+        if let failure = report.failures.first, !FolderAccess.isGone(target) {
+            // A second click can finish after the first one already removed the detection.
+            if detections.contains(where: { $0.id == detection.id }) { removalErrors[detection.id] = failure.reason }
             return
         }
         for removed in detections where removed.removalTarget == target { removalErrors[removed.id] = nil }
